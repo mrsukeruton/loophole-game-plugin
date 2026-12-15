@@ -51,9 +51,13 @@ function start() {
     const source = new URL(tag.src);
     const id = source.searchParams.get("game");
     const game = tag.dataset.lhProject || id;
-    if (source.origin !== "https://loophole.network" || !game ||
-        !/^node_[0-9a-f]{18}$/.test(game) || (id && id !== game)) return;
-    boot(source.origin, game, tag.dataset.lhToken);
+    if (source.origin !== "https://loophole.network" || !game || (id && id !== game)) return;
+    if (game === "kanso") {
+      // The original pilot predates installation markers.
+      if (window.top !== window || location.pathname !== "/" ||
+          !["https://kansogame.com", "https://www.kansogame.com"].includes(location.origin)) return;
+      boot(source.origin, game, "");
+    } else if (/^node_[0-9a-f]{18}$/.test(game)) boot(source.origin, game, tag.dataset.lhToken);
   } catch { /* Game rendering must never depend on the plugin. */ }
 }
 if (document.body) start();
@@ -161,7 +165,12 @@ function badge(base: string, activate: () => void) {
 function boot(base: string, game: string, marker?: string) {
   const origin = location.origin;
   const path = page();
-  const here = () => onPage && location.origin === origin && path === page();
+  const pilot = game === "kanso";
+  const here = () => onPage && location.origin === origin && path === (pilot ? location.pathname : page());
+  const previous = "loophole.kanso.v1";
+  let setup = pilot && location.hash === "#loophole-connect" ? window.opener as Window | null : null;
+  let legacy = false;
+  let started = !pilot;
   // Browser storage is already scoped to an exact origin. Preserve existing
   // grants for v2/v3 installs at the same game ID and case-sensitive path.
   const key = "loophole.v2:" + game + ":" + path;
@@ -196,7 +205,8 @@ function boot(base: string, game: string, marker?: string) {
     let timeout: number | undefined;
     try {
       const available = () => !controller.signal.aborted && here() && !popup && !token &&
-        !storage().getItem(disconnected) && !validToken(storage().getItem(key));
+        !storage().getItem(disconnected) && !validToken(storage().getItem(key)) &&
+        !(pilot && validToken(storage().getItem(previous)));
       if (!await installed || !available()) return;
       timeout = window.setTimeout(() => controller.abort(), 8_000);
       const response = await fetch(base + "/api/presence/recognize", {
@@ -227,6 +237,7 @@ function boot(base: string, game: string, marker?: string) {
       return;
     }
     cancelRecognition();
+    setup = null;
     try {
       if (popup && !popup.closed) return popup.focus();
       nonce = randomId();
@@ -244,12 +255,14 @@ function boot(base: string, game: string, marker?: string) {
 
   function forget(remove = true) {
     try {
-      if (remove && token && storage().getItem(key) === token) storage().removeItem(key);
+      const item = legacy ? previous : key;
+      if (remove && token && storage().getItem(item) === token) storage().removeItem(item);
     } catch { /* The server can still revoke an unavailable grant. */ }
     ++version;
     token = "";
     active = paused = false;
     clearInterval(timer);
+    timer = 0;
     show("Loophole");
   }
 
@@ -258,16 +271,17 @@ function boot(base: string, game: string, marker?: string) {
     const controller = new AbortController();
     const timeout = setTimeout(() => controller.abort(), 10_000);
     try {
-      const response = await fetch(base + "/api/presence/play", {
+      const response = await fetch(base + (legacy ? "/api/presence/kanso/play" : "/api/presence/play"), {
         method: "POST", credentials: "omit", mode: "cors", referrerPolicy: "no-referrer",
         keepalive: action !== "pulse", redirect: "error", signal: controller.signal,
         // A close can race a hidden heartbeat. Let the server order them by tab.
-        body: JSON.stringify({ action, token, tab, seq: current, game, path })
+        body: JSON.stringify({ action, token, tab, seq: current, ...(!legacy && { game, path }) })
       });
       if (current !== version || !token) return;
       if (response.status === 401 || response.status === 403) {
         forget();
         if (response.status === 401) void recognize();
+        else cancelRecognition();
         return;
       }
       if (!response.ok) throw Error();
@@ -292,7 +306,7 @@ function boot(base: string, game: string, marker?: string) {
     host.style.display = here() ? "block" : "none";
     if (!here()) {
       cancelRecognition();
-      popup = null;
+      setup = popup = null;
       nonce = "";
       if (active || paused) void send("stop");
       active = paused = false;
@@ -300,11 +314,25 @@ function boot(base: string, game: string, marker?: string) {
     }
     if (!checked) {
       checked = true;
-      if (marker && /^[A-Za-z0-9_-]{24}$/.test(marker)) verification = install(base, game, path, marker);
-      restore();
-      if (!token) void recognize();
+      if (setup) setup.postMessage({ type: "loophole:ready" }, base);
+      else {
+        if (pilot) verification = Promise.resolve(true);
+        else if (marker && /^[A-Za-z0-9_-]{24}$/.test(marker)) verification = install(base, game, path, marker);
+        restore();
+      }
     }
-    if (!token) return;
+    // Read the pilot's existing Play event without changing its analytics.
+    // Neither recognition nor play requests run on the splash screen.
+    if (!started) {
+      const events = (window as Window & { dataLayer?: { event?: string }[] }).dataLayer;
+      if (!Array.isArray(events) || !events.some(item => item?.event === "kanso_splash_play")) {
+        if (!timer) schedule(1000);
+        return;
+      }
+      started = true;
+      clearInterval(timer);
+    }
+    if (!token) return void recognize();
     // Open tabs stay online. Only a visible game earns playtime.
     const visible = document.visibilityState === "visible";
     const changed = visible ? !active : !paused;
@@ -315,15 +343,21 @@ function boot(base: string, game: string, marker?: string) {
     if (changed || heartbeat) void send(visible ? "pulse" : "pause");
   }
 
-  function connect(value: string) {
+  function connect(value: string, old = false) {
     token = value;
+    legacy = old;
     tab = randomId();
     show("Linked", "#4de8ff");
   }
   function restore() {
     try {
+      if (pilot && storage().getItem(disconnected)) return;
       const grant = storage().getItem(key);
       if (validToken(grant)) connect(grant);
+      else if (pilot) {
+        const old = storage().getItem(previous);
+        if (validToken(old)) connect(old, true);
+      }
     } catch { /* Pair on click only. */ }
   }
 
@@ -335,9 +369,9 @@ function boot(base: string, game: string, marker?: string) {
   // Observe client-side route changes without wrapping the host's History API.
   (window as Window & { navigation?: EventTarget }).navigation?.addEventListener("currententrychange", () => refresh());
   window.addEventListener("storage", event => {
-    if (event.key !== key && event.key !== null) return;
+    if (event.key !== key && !(pilot && event.key === previous) && event.key !== null) return;
     cancelRecognition();
-    if (token) void send("stop");
+    if (token && started) void send("stop");
     // Another tab has already written the new grant. Do not delete it.
     forget(false);
     restore();
@@ -345,16 +379,24 @@ function boot(base: string, game: string, marker?: string) {
   });
   window.addEventListener("message", event => {
     if (event.origin !== base || event.data?.type !== "loophole:pair" ||
-        !validToken(event.data.token) || !here() || token || !popup ||
-        event.source !== popup || event.data.nonce !== nonce) return;
+        !validToken(event.data.token) || !here() || token) return;
+    const old = !!setup && setup === event.source && window.opener === setup && location.hash === "#loophole-connect";
+    const target = old ? setup : popup;
+    if (!target || event.source !== target || (!old && event.data.nonce !== nonce)) return;
+    const result = old ? {} : { nonce };
     try {
-      storage().setItem(key, event.data.token);
+      storage().setItem(old ? previous : key, event.data.token);
       storage().removeItem(disconnected);
-      connect(event.data.token);
+      if (pilot) storage().removeItem(old ? key : previous);
+      connect(event.data.token, old);
       refresh();
-      popup.postMessage({ type: "loophole:connected", nonce }, base);
-    } catch { popup.postMessage({ type: "loophole:storage-error", nonce }, base); }
-    popup = null;
+      target.postMessage({ type: "loophole:connected", ...result }, base);
+    } catch { target.postMessage({ type: "loophole:storage-error", ...result }, base); }
+    setup = popup = null;
+    if (old) {
+      window.opener = null;
+      history.replaceState(history.state, "", location.pathname + location.search);
+    }
   });
   show("Loophole");
   refresh();

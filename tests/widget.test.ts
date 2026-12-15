@@ -23,6 +23,7 @@ function visit(url: string, config: {
   values?: Map<string, string>; status?: number; ok?: boolean; denied?: boolean;
   marker?: string; project?: string; src?: string; opaque?: boolean; prerender?: boolean;
   framed?: boolean; grant?: string; recognitionStatus?: number; recognitionWait?: Promise<void>;
+  opener?: boolean; events?: { event: string }[];
   play?: (body: Record<string, string>) => { status?: number; sharing?: boolean; wait?: Promise<void> };
 } = {}) {
   const location = new URL(url);
@@ -53,6 +54,8 @@ function visit(url: string, config: {
   const window = {
     get top(): unknown { return config.framed ? {} : this; },
     origin: config.opaque ? "null" : location.origin,
+    opener: config.opener ? popup : null,
+    dataLayer: config.events ?? [],
     open(url: URL) { connect = url; return popup; },
     navigation: {addEventListener}, addEventListener, setTimeout,
     setInterval(fn: () => void, ms: number) { tick = fn; interval = ms; return 1; }
@@ -68,7 +71,7 @@ function visit(url: string, config: {
   const document = {
     currentScript: {
       src: config.src ?? base + "/l/v4.js?game=" + game,
-      dataset: { lhProject: config.project ?? game, lhToken: config.marker ?? marker }
+      dataset: { lhProject: config.project ?? game, lhToken: config.marker ?? (config.project === "kanso" ? undefined : marker) }
     },
     createElement: (name: string) => name === "button" ? button : element(),
     createElementNS: element, getElementById: () => host, addEventListener,
@@ -77,6 +80,7 @@ function visit(url: string, config: {
   };
   runInNewContext(program, {
     window, document, location, localStorage: storage("local:"), sessionStorage: storage("session:"),
+    history: { replaceState(_state: unknown, _title: string, url: string) { location.href = new URL(url, location).href; } },
     URL, URLSearchParams, confirm: () => true, setTimeout, clearTimeout, clearInterval() {}, AbortController,
     crypto: { getRandomValues(buf: Uint8Array<ArrayBuffer>) { nonceCount++; return crypto.getRandomValues(buf); } },
     async fetch(url: string, options: RequestInit) {
@@ -98,10 +102,10 @@ function visit(url: string, config: {
     }
   });
   return {
-    calls, values, listeners, replies, popup, document, location, host, button,
+    calls, values, listeners, replies, popup, document, location, host, button, window,
     interval: () => interval, tick: () => tick(), nonceCount: () => nonceCount,
     click() { listeners.click({ stopPropagation() {} }); return connect!; },
-    pair(nonce: string, source = popup, origin = base) {
+    pair(nonce?: string, source = popup, origin = base) {
       listeners.message({ source, origin, data: { type: "loophole:pair", nonce, token } });
     }
   };
@@ -404,4 +408,120 @@ test("v4 ignores older live responses once a more recent answer marks play priva
   resolve();
   await flush();
   assert.match(page.button.title, /^Private\./);
+});
+
+const pilot = { project: "kanso", src: base + "/l/v4.js?game=kanso" };
+const roots = ["https://kansogame.com/", "https://www.kansogame.com/"];
+const playEvent = { event: "kanso_splash_play" };
+const currentKey = "local:loophole.v2:kanso:/";
+const priorKey = "local:loophole.kanso.v1";
+
+test("Kansō is restricted to the two top-level HTTPS roots", async () => {
+  const settings = { ...pilot, events: [playEvent], grant: token };
+  for (const page of [
+    visit(site, settings), visit("http://kansogame.com/", settings),
+    visit("https://kansogame.com.example/", settings), visit("https://kansogame.com:8888/", settings),
+    visit(roots[0] + "about/", settings), visit(roots[1], { ...settings, framed: true }),
+    visit(roots[0], { ...settings, src: base + "/l/v4.js?game=" + game })
+  ]) {
+    await flush();
+    assert.equal(page.host, undefined);
+    assert.equal(page.calls.length, 0);
+  }
+});
+
+test("Kansō recognizes a player only after Play, then pauses, stops and honors disconnect", async () => {
+  for (const root of roots) {
+    const events = [{ event: "other" }];
+    const page = visit(root + "?private=value#secret", { ...pilot, grant: token, events, play: () => ({ sharing: false }) });
+    page.tick();
+    page.listeners.visibilitychange();
+    await flush();
+    assert.equal(page.calls.length, 0);
+    assert.equal(page.values.size, 0);
+    assert.deepEqual(events, [{ event: "other" }]);
+    events.push(playEvent);
+    page.tick();
+    await flush();
+    assert.equal(page.calls.length, 2);
+    const [recognize, pulse] = page.calls;
+    assert.equal(recognize.url, base + "/api/presence/recognize");
+    assert.equal(recognize.options.credentials, "include");
+    assert.deepEqual(recognize.body, { game: "kanso", path: "/", marker: "" });
+    assert.equal(pulse.url, base + "/api/presence/play");
+    assert.equal(pulse.options.credentials, "omit");
+    assert.equal(pulse.body.game, "kanso");
+    assert.equal(pulse.body.path, "/");
+    assert.equal(page.values.get(currentKey), token);
+    assert.match(page.button.title, /^Private\./);
+    page.document.visibilityState = "hidden";
+    page.listeners.visibilitychange();
+    page.tick();
+    page.listeners.pagehide();
+    page.listeners.pageshow();
+    page.click();
+    await flush();
+    assert.deepEqual(page.calls.slice(1).map(c => c.body.action), ["pulse","pause","pause","stop","pause","disconnect"]);
+    assert.deepEqual(events, [{ event: "other" }, playEvent]);
+    assert.equal(page.values.has(currentKey), false);
+    const reload = visit(root, { ...pilot, events, values: page.values, grant: token });
+    await flush();
+    assert.equal(reload.calls.length, 0);
+    assert.equal(reload.click().searchParams.get("game"), "kanso");
+  }
+});
+
+test("Kansō restores modern and legacy tokens and supports either pairing flow before Play", async () => {
+  for (const root of roots) {
+    const old = visit(root, { ...pilot, values: new Map([[priorKey, token]]) });
+    const saved = visit(root, { ...pilot, values: new Map([[currentKey, token]]) });
+    const paired = visit(root, pilot);
+    paired.pair(paired.click().searchParams.get("nonce")!);
+    assert.deepEqual(paired.replies, ["loophole:connected"]);
+    const legacy = visit(root + "?keep=1#loophole-connect", { ...pilot, opener: true });
+    assert.deepEqual(legacy.replies, ["loophole:ready"]);
+    legacy.pair(undefined, { ...legacy.popup });
+    legacy.pair(undefined, legacy.popup, site);
+    assert.equal(legacy.values.size, 0);
+    legacy.pair();
+    assert.deepEqual(legacy.replies, ["loophole:ready","loophole:connected"]);
+    assert.equal(legacy.window.opener, null);
+    assert.equal(legacy.location.href, root + "?keep=1");
+    for (const page of [old, saved, paired, legacy]) {
+      const prior = page === old || page === legacy;
+      assert.equal(page.values.get(prior ? priorKey : currentKey), token);
+      page.tick();
+      await flush();
+      assert.equal(page.calls.length, 0);
+      page.window.dataLayer.push(playEvent);
+      page.tick();
+      await flush();
+      assert.match(page.button.title, /^Live\./);
+      page.document.visibilityState = "hidden";
+      page.listeners.visibilitychange();
+      page.tick();
+      page.listeners.pagehide();
+      assert.deepEqual(page.calls.map(c => c.body.action), ["pulse","pause","pause","stop"]);
+      assert.deepEqual(page.calls.map(c => c.body.seq), [1,2,3,4]);
+      assert.ok(page.calls.every(c => c.url === base + (prior ? "/api/presence/kanso/play" : "/api/presence/play") &&
+        c.body.token === token && c.options.credentials === "omit"));
+      assert.equal(page.calls[0].body.game, prior ? undefined : "kanso");
+      assert.equal(page.calls[0].body.path, prior ? undefined : "/");
+    }
+  }
+});
+
+test("Kansō skips automatic pairing on legacy setup and can disconnect a legacy grant", async () => {
+  const setup = visit(roots[0] + "#loophole-connect", { ...pilot, opener: true, events: [playEvent], grant: token });
+  await flush();
+  assert.equal(setup.calls.length, 0);
+  setup.pair();
+  await flush();
+  setup.click();
+  assert.equal(setup.calls[1].url, base + "/api/presence/kanso/play");
+  assert.equal(setup.calls[1].body.action, "disconnect");
+  assert.equal(setup.values.has(priorKey), false);
+  const reload = visit(roots[0], { ...pilot, events: [playEvent], values: setup.values, grant: token });
+  await flush();
+  assert.equal(reload.calls.length, 0);
 });

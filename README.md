@@ -63,6 +63,8 @@ Once connected, the plugin sends a game-specific grant, game ID, path, random ta
 
 Turning off sharing hides public activity and keeps recording playtime privately until the player disconnects. Turning it back on includes that time. Hidden tabs stay online while they check in. Playtime pauses while hidden. Leaving the game sends a stop event. Loophole expires stale sessions if a browser disappears.
 
+The original Kansō integration uses the same script. Its two fixed home pages skip the installation check and wait for Play before starting recognition or reporting a session. Existing browser connections still work.
+
 ## Build and compare
 
 To work on the plugin, use Node.js 22.18+ with built-in TypeScript support and npm. Run these commands from the repository root.
