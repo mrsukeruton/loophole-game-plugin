@@ -2,13 +2,21 @@
 
 Give players a live status that links back to your browser game. One script adds a small Loophole badge in the bottom-right corner. Players decide whether to share. The hosted script picks up updates on the next page load.
 
-[Get your plugin](https://loophole.network/creator/new) · [Install with an agent](#install-with-an-agent) · [Read the source](src/v4.ts)
+[Get your plugin](https://loophole.network/creator/new) · [Install with an agent](INSTALL.md) · [Read the source](src/v4.ts)
 
-## Install
+## Install with an agent
+
+```text
+Install Loophole in my game using https://github.com/mrsukeruton/loophole-game-plugin/blob/main/INSTALL.md
+```
+
+If you already have a game in [Manage games](https://loophole.network/creator), **Copy for agent** includes your snippet in the same line.
+
+## Install by hand
 
 1. [Add a game](https://loophole.network/creator/new). Sign in, enter the game name and choose **Get plugin**.
 2. Choose **Copy snippet**. Paste the whole line once before `</head>` in the playable page’s HTML.
-3. Publish and open your game at its public HTTPS address. Look for **Installed** in [Manage games](https://loophole.network/creator).
+3. Publish and visit your game at its public HTTPS address. Once it shows **Installed** in [Manage games](https://loophole.network/creator), choose **Share your game** to copy the Play link.
 
 The first page Loophole verifies becomes the Play link. Open the final URL first if you use preview deployments. Vercel, GitHub Pages and other public hosts work without a custom domain.
 
@@ -27,22 +35,12 @@ Each game needs its own tag and a distinct public hostname or path. Query string
 
 ## Install with an agent
 
-Choose **Copy for agent** in [Manage games](https://loophole.network/creator) and paste it into your coding agent. It includes your game’s snippet. Or copy this prompt and replace the last line yourself.
+Choose **Copy for agent** in [Manage games](https://loophole.network/creator) and paste it into your coding agent. It includes your game’s snippet and the [installation guide](INSTALL.md). Or start with this instruction.
 
 ```text
-Add the Loophole plugin to this game's playable page. Insert the complete
-script below once in the initial HTML, preferably just before </head>.
-Keep the URL and all attributes intact. Use the game's own static or
-server-rendered template. Avoid client-only injection and shared layouts
-that would add it to unrelated pages.
-
-If this tag is already present, don't duplicate it. If you find a different
-Loophole tag, flag the conflict before replacing it. Leave gameplay and
-styling alone. Run the project's usual build and check the resulting HTML
-for exactly one matching script. Tell me what changed and how to check
-the published page. Leave publishing and player sign-in to me.
-
-[Paste the complete Loophole script tag here]
+Install Loophole on my game’s playable page using the GitHub guide.
+https://github.com/mrsukeruton/loophole-game-plugin/blob/main/INSTALL.md
+Ask me for the game’s snippet if you need it.
 ```
 
 ## Check the installation
@@ -61,7 +59,7 @@ The plugin first looks for a saved connection. On a top-level game page without 
 
 Once connected, the plugin sends a game-specific grant, game ID, path, random tab ID, sequence number and activity state. These requests omit cookies, referrers, query strings and fragments. The connection is stored in local storage at the site root or session storage for a game on a subpath.
 
-Turning off sharing hides public activity and keeps recording playtime privately until the player disconnects. Turning it back on includes that time. Hidden tabs stay online while they check in. Playtime pauses while hidden. Leaving the game sends a stop event. Loophole expires stale sessions if a browser disappears.
+Turning off sharing hides public activity and keeps recording playtime privately until the player disconnects. Turning it back on includes that time. Each open game keeps counting in the background. Duplicate tabs share one clock. Leaving the last tab sends a stop event. Loophole expires a session after 30 minutes without a check-in.
 
 The original Kansō integration uses the same script. Its two fixed home pages skip the installation check and wait for Play before starting recognition or reporting a session. Existing browser connections still work.
 

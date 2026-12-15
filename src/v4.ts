@@ -333,7 +333,7 @@ function boot(base: string, game: string, marker?: string) {
       clearInterval(timer);
     }
     if (!token) return void recognize();
-    // Open tabs stay online. Only a visible game earns playtime.
+    // "pause" is the original background heartbeat. Both signals keep the game clock running.
     const visible = document.visibilityState === "visible";
     const changed = visible ? !active : !paused;
     if (!active && !paused) show("Linking", "#4de8ff");
