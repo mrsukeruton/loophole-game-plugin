@@ -227,7 +227,7 @@ function boot(base: string, game: string, marker?: string) {
   const { draw, host } = badge(base, () => {
     if (!here()) return;
     if (token) {
-      if (confirm("Stop sharing this game and disconnect Loophole?")) {
+      if (confirm("Disconnect Loophole and stop sharing this experience?")) {
         cancelRecognition();
         void send("disconnect");
         forget();
@@ -250,7 +250,7 @@ function boot(base: string, game: string, marker?: string) {
   });
 
   function show(label: string, color?: string) {
-    draw(label, token ? "Disconnect Loophole" : "Connect Loophole to share when you play", color);
+    draw(label, token ? "Disconnect Loophole" : "Connect Loophole to share your live status", color);
   }
 
   function forget(remove = true) {
