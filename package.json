@@ -1,0 +1,16 @@
+{
+  "name": "loophole-game-plugin",
+  "private": true,
+  "type": "module",
+  "engines": {
+    "node": ">=22.18.0"
+  },
+  "scripts": {
+    "build": "esbuild src/v4.ts --bundle --format=iife --target=es2019 --minify --legal-comments=none --outfile=dist/v4.js",
+    "test": "npm run build && node --test tests/widget.test.ts",
+    "compare": "npm run build && node scripts/compare.mjs"
+  },
+  "devDependencies": {
+    "esbuild": "0.28.0"
+  }
+}

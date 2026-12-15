@@ -1,0 +1,407 @@
+import assert from "node:assert/strict";
+import { test } from "node:test";
+import { runInNewContext } from "node:vm";
+import { randomBytes } from "node:crypto";
+import { readFileSync } from "node:fs";
+
+const program = readFileSync(new URL("../dist/v4.js", import.meta.url), "utf8");
+const randomToken = (length: number) => randomBytes(length).toString("base64url");
+const base = "https://loophole.network";
+const site = "https://game.vercel.app";
+const game = "node_1234567890abcdefab";
+const marker = randomToken(18);
+const token = randomToken(32);
+const flush = () => new Promise<void>(resolve => setImmediate(resolve));
+function pending() {
+  let resolve!: () => void;
+  const promise = new Promise<void>(done => { resolve = done; });
+  return { promise, resolve };
+}
+
+// Run the actual IIFE against a fake game page, with no browser or network I/O.
+function visit(url: string, config: {
+  values?: Map<string, string>; status?: number; ok?: boolean; denied?: boolean;
+  marker?: string; project?: string; src?: string; opaque?: boolean; prerender?: boolean;
+  framed?: boolean; grant?: string; recognitionStatus?: number; recognitionWait?: Promise<void>;
+  play?: (body: Record<string, string>) => { status?: number; sharing?: boolean; wait?: Promise<void> };
+} = {}) {
+  const location = new URL(url);
+  const calls: { url: string; options: RequestInit; body: Record<string, string> }[] = [];
+  const listeners: Record<string, (event?: any) => void> = {};
+  const addEventListener = (name: string, fn: (event: any) => void) => { listeners[name] = fn; };
+  const values = config.values ?? new Map<string, string>();
+  const storage = (scope: string) => ({
+    getItem(key: string) {
+      if (config.denied) throw Error("No storage");
+      return values.get(scope + key);
+    },
+    setItem(key: string, value: string) {
+      if (config.denied) throw Error("No storage");
+      values.set(scope + key, value);
+    },
+    removeItem(key: string) { values.delete(scope + key); }
+  });
+  const replies: string[] = [];
+  const popup = { postMessage(data: {type: string}, origin: string) {
+    assert.equal(origin, base);
+    replies.push(data.type);
+  } };
+  let connect: URL | undefined;
+  let tick = () => {};
+  let interval = 0;
+  let nonceCount = 0;
+  const window = {
+    get top(): unknown { return config.framed ? {} : this; },
+    origin: config.opaque ? "null" : location.origin,
+    open(url: URL) { connect = url; return popup; },
+    navigation: {addEventListener}, addEventListener, setTimeout,
+    setInterval(fn: () => void, ms: number) { tick = fn; interval = ms; return 1; }
+  };
+  const element = () => ({
+    style: { display: "", color: "" }, title: "", addEventListener, setAttribute() {},
+    children: [] as { style: { color: string } }[],
+    append(...nodes: { style: { color: string } }[]) { this.children.push(...nodes); },
+    attachShadow: () => ({ append() {} })
+  });
+  let host: ReturnType<typeof element> | undefined;
+  const button = element();
+  const document = {
+    currentScript: {
+      src: config.src ?? base + "/l/v4.js?game=" + game,
+      dataset: { lhProject: config.project ?? game, lhToken: config.marker ?? marker }
+    },
+    createElement: (name: string) => name === "button" ? button : element(),
+    createElementNS: element, getElementById: () => host, addEventListener,
+    body: { append(node: typeof host) { host = node; } },
+    visibilityState: "visible", prerendering: config.prerender
+  };
+  runInNewContext(program, {
+    window, document, location, localStorage: storage("local:"), sessionStorage: storage("session:"),
+    URL, URLSearchParams, confirm: () => true, setTimeout, clearTimeout, clearInterval() {}, AbortController,
+    crypto: { getRandomValues(buf: Uint8Array<ArrayBuffer>) { nonceCount++; return crypto.getRandomValues(buf); } },
+    async fetch(url: string, options: RequestInit) {
+      const body = JSON.parse(String(options.body));
+      calls.push({ url, options, body });
+      if (url.endsWith("/recognize")) {
+        await config.recognitionWait;
+        const status = config.recognitionStatus ?? (config.grant ? 200 : 204);
+        if (!status) throw Error("Blocked");
+        return { status, ok: status === 200, json: async () => ({ token: config.grant }) };
+      }
+      const play = url.endsWith("/play") ? config.play?.(body) : undefined;
+      const status = url.endsWith("/install") ? config.status ?? 200 : play?.status ?? 200;
+      if (status === 0) throw Error("Offline");
+      return { status, ok: status === 200, json: async () => {
+        await play?.wait;
+        return { ok: config.ok ?? true, sharing: play?.sharing };
+      } };
+    }
+  });
+  return {
+    calls, values, listeners, replies, popup, document, location, host, button,
+    interval: () => interval, tick: () => tick(), nonceCount: () => nonceCount,
+    click() { listeners.click({ stopPropagation() {} }); return connect!; },
+    pair(nonce: string, source = popup, origin = base) {
+      listeners.message({ source, origin, data: { type: "loophole:pair", nonce, token } });
+    }
+  };
+}
+
+test("v4 discovers an exact address once, without identifying the visitor", async () => {
+  const page = visit(site + "/games/Foo/?q=private#secret");
+  const [{url, options, body}] = page.calls;
+  assert.equal(url, base + "/api/presence/install");
+  assert.deepEqual(body, { game, path: "/games/Foo", marker });
+  assert.equal(options.method, "POST");
+  assert.equal(options.mode, "cors");
+  assert.equal(options.credentials, "omit");
+  assert.equal(options.redirect, "error");
+  assert.equal(options.referrerPolicy, "no-referrer");
+  assert.equal(new Headers(options.headers).get("content-type"), "text/plain");
+  page.listeners.visibilitychange();
+  page.listeners.pagehide();
+  page.listeners.pageshow();
+  page.listeners.popstate();
+  await flush();
+  assert.equal(page.calls.length, 1);
+  assert.equal(page.nonceCount(), 0);
+  assert.equal(page.values.size, 1);
+  const [[key, expiry]] = page.values;
+  assert.equal(key, "session:loophole.install:" + game + ":" + site + "/games/Foo");
+  assert.ok(Math.abs(Number(expiry) - Date.now() - 600_000) < 5000);
+  const values = page.values;
+  assert.equal(visit(site + "/games/Foo?other=1", { values }).calls.length, 0);
+  assert.equal(visit(site + "/games/foo", { values }).calls.length, 1);
+  assert.equal(visit("https://preview.vercel.app/games/Foo", { values }).calls.length, 1);
+  values.set(key, String(Date.now() - 1));
+  assert.equal(visit(site + "/games/Foo", { values }).calls.length, 1);
+});
+
+test("v4 never registers local, opaque, invalid, or mismatched installations", async () => {
+  for (const address of [
+    "http://game.vercel.app", "https://localhost", "https://game.local", "https://dev.internal",
+    "https://127.1", "https://10.1.1.1", "https://172.18.1.2", "https://169.254.169.254",
+    "https://192.168.0.1", "https://[::1]", "https://[fd00::8080]"
+  ]) assert.equal(visit(address).calls.length, 0, address);
+  for (const config of [
+    { opaque: true }, { marker: "" }, { marker: "0".repeat(23) }, { marker: "!".repeat(24) },
+    { project: "invalid", src: base + "/l/v4.js" }, { project: "node_" + "a".repeat(18) },
+    { src: "https://other.example/l/v4.js" }
+  ]) assert.equal(visit(site, config).calls.length, 0);
+  const page = visit(site, { prerender: true });
+  assert.equal(page.calls.length, 0);
+  page.document.prerendering = false;
+  page.listeners.prerenderingchange();
+  assert.equal(page.calls.length, 1);
+  await flush();
+  assert.equal(page.calls[1].url, base + "/api/presence/recognize");
+});
+
+test("v4 leaves Connect available after pending or failed discovery and never caches failure", async () => {
+  for (const config of [{status: 202}, {ok: false}, {status: 503}, {status: 0}, {denied: true}]) {
+    const page = visit(site, config);
+    await flush();
+    page.listeners.visibilitychange();
+    assert.equal(page.values.size, 0);
+    assert.equal(page.click().pathname, "/connect");
+    assert.equal(page.calls.length, 1);
+    assert.equal(visit(site, { values: page.values }).calls.length, 1);
+  }
+});
+
+test("v4 binds consent to the popup and exact game, including background and SPA transitions", async () => {
+  const page = visit(site + "/Play/?query=private#secret", { status: 202 });
+  const url = page.click();
+  assert.equal(url.origin + url.pathname, base + "/connect");
+  assert.equal(url.searchParams.get("game"), game);
+  assert.equal(url.searchParams.get("origin"), site);
+  assert.equal(url.searchParams.get("path"), "/Play");
+  assert.doesNotMatch(url.href, /private|secret/);
+  assert.ok(!url.href.includes(marker));
+  const nonce = url.searchParams.get("nonce")!;
+  assert.match(nonce, /^[a-f0-9]{32}$/);
+  page.pair("invalid");
+  page.pair(nonce, { ...page.popup });
+  page.pair(nonce, page.popup, "https://other.example");
+  assert.equal(page.calls.length, 1);
+  page.document.visibilityState = "hidden";
+  page.pair(nonce);
+  assert.deepEqual(page.replies, ["loophole:connected"]);
+  assert.equal(page.values.get("session:loophole.v2:" + game + ":/Play"), token);
+  assert.equal(page.interval(), 60_000);
+  page.tick();
+  page.document.visibilityState = "visible";
+  page.listeners.visibilitychange();
+  assert.equal(page.interval(), 30_000);
+  page.location.pathname = "/play";
+  page.listeners.currententrychange();
+  assert.equal(page.host!.style.display, "none");
+  page.tick();
+  page.listeners.click({ stopPropagation() {} });
+  page.location.pathname = "/Play";
+  page.listeners.popstate();
+  assert.equal(page.host!.style.display, "block");
+  page.listeners.pagehide();
+  page.listeners.pageshow();
+  await flush();
+  const plays = page.calls.slice(1);
+  assert.deepEqual(plays.map(c => c.body.action), ["pause", "pause", "pulse", "stop", "pulse", "stop", "pulse"]);
+  assert.ok(plays.every(({url, body, options}, index) =>
+    url === base + "/api/presence/play" && body.game === game && body.token === token &&
+    body.path === "/Play" && body.tab === plays[0].body.tab && Number(body.seq) === index + 1 &&
+    options.credentials === "omit" && options.referrerPolicy === "no-referrer" && options.redirect === "error"));
+  assert.equal(visit(site + "/play", { values: page.values }).calls.length, 1);
+  assert.equal(visit(site + "/Play", { values: page.values }).calls[1].body.action, "pulse");
+});
+
+test("v4 rejects stale popup consent after navigating away and back", () => {
+  const page = visit(site + "/game");
+  const nonce = page.click().searchParams.get("nonce")!;
+  page.location.pathname = "/other";
+  page.listeners.currententrychange();
+  page.location.pathname = "/game";
+  page.listeners.popstate();
+  page.pair(nonce);
+  assert.equal(page.calls.length, 1);
+  assert.equal(page.replies.length, 0);
+});
+
+test("v4 restores a v3 root grant for the same game and lets its owner disconnect", async () => {
+  const key = "local:loophole.v2:" + game + ":/";
+  const values = new Map([[key, token]]);
+  const page = visit(site, { values });
+  await flush();
+  assert.equal(page.calls[0].url, base + "/api/presence/install");
+  assert.deepEqual(page.calls[0].body, { game, path: "/", marker });
+  assert.equal(page.calls[1].body.action, "pulse");
+  assert.equal(page.calls[1].body.token, token);
+  page.click();
+  assert.equal(page.calls[2].body.action, "disconnect");
+  assert.equal(values.has(key), false);
+  page.tick();
+  assert.equal(page.calls.length, 3);
+  const reload = visit(site, { values, grant: token });
+  await flush();
+  assert.equal(reload.calls.length, 0);
+});
+
+test("v4 recognizes a browser opt-in once after verification, then counts private play", async () => {
+  let sharing = false;
+  const page = visit(site + "/Play/?ignored=private#secret", {
+    grant: token, play: () => ({ sharing })
+  });
+  assert.equal(page.calls.length, 1);
+  await flush();
+  const [install, recognize, play] = page.calls;
+  assert.equal(install.options.credentials, "omit");
+  assert.equal(recognize.url, base + "/api/presence/recognize");
+  assert.equal(recognize.options.method, "POST");
+  assert.equal(recognize.options.credentials, "include");
+  assert.equal(recognize.options.mode, "cors");
+  assert.equal(recognize.options.referrerPolicy, "no-referrer");
+  assert.equal(recognize.options.redirect, "error");
+  assert.equal(new Headers(recognize.options.headers).get("content-type"), "text/plain");
+  assert.deepEqual(recognize.body, { game, path: "/Play", marker });
+  assert.equal(play.options.credentials, "omit");
+  assert.equal(play.body.token, token);
+  assert.equal(play.body.action, "pulse");
+  assert.equal(page.values.get("session:loophole.v2:" + game + ":/Play"), token);
+  assert.match(page.button.title, /^Private\./);
+  assert.equal(page.button.children[2].style.color, "#c8c1d6");
+  page.document.visibilityState = "hidden";
+  page.listeners.visibilitychange();
+  await flush();
+  assert.equal(page.calls[3].body.action, "pause");
+  assert.match(page.button.title, /^Private\./);
+  sharing = true;
+  page.tick();
+  await flush();
+  assert.match(page.button.title, /^Live\./);
+  assert.equal(page.button.children[2].style.color, "#5fff8f");
+  assert.equal(page.calls.filter(c => c.options.credentials === "include").length, 1);
+  assert.ok(Buffer.byteLength(program) < 10_000);
+});
+
+test("v4 skips recognition inside frames and keeps manual Connect when browser recognition is unavailable", async () => {
+  const frame = visit(site, { framed: true, grant: token });
+  await flush();
+  assert.equal(frame.calls.length, 1);
+  assert.equal(frame.calls[0].options.credentials, "omit");
+  assert.equal(frame.click().pathname, "/connect");
+  for (const config of [
+    { recognitionStatus: 204 }, { recognitionStatus: 403, grant: token },
+    { recognitionStatus: 0 }, { grant: "bad" }, { recognitionStatus: 200 }
+  ]) {
+    const page = visit(site, config);
+    await flush();
+    page.listeners.visibilitychange();
+    page.listeners.pageshow();
+    page.tick();
+    await flush();
+    assert.equal(page.calls.length, 2);
+    assert.equal(page.values.size, 1); // Installation check only.
+    assert.equal(page.nonceCount(), 0);
+    const nonce = page.click().searchParams.get("nonce")!;
+    page.pair(nonce);
+    await flush();
+    assert.equal(page.calls[2].body.action, "pulse");
+    assert.deepEqual(page.replies, ["loophole:connected"]);
+  }
+});
+
+test("v4 accepts cached verification and disconnect blocks recognition even if the browser is offline", async () => {
+  const first = visit(site);
+  await flush();
+  const values = first.values;
+  const key = "local:loophole.v2:" + game + ":/";
+  const page = visit(site, { values, grant: token, play: body => ({status: body.action === "disconnect" ? 0 : 200}) });
+  await flush();
+  assert.equal(page.calls.length, 2);
+  assert.equal(page.calls[0].url, base + "/api/presence/recognize");
+  assert.equal(values.get(key), token);
+  page.click();
+  await flush();
+  assert.equal(page.calls[2].body.action, "disconnect");
+  assert.equal(values.has(key), false);
+  const reload = visit(site, { values, grant: token });
+  await flush();
+  assert.equal(reload.calls.length, 0);
+  reload.pair(reload.click().searchParams.get("nonce")!);
+  await flush();
+  assert.equal(reload.calls[0].body.action, "pulse");
+  assert.equal(values.get(key), token);
+  assert.equal(values.has(key + ":off"), false);
+});
+
+test("v4 can replace a stale stored grant on 401 only once and respects revocation", async () => {
+  const key = "local:loophole.v2:" + game + ":/";
+  const stale = randomToken(32);
+  for (const status of [200, 401, 403]) {
+    const values = new Map([[key, stale]]);
+    const page = visit(site, { values, grant: token, play: body => ({
+      status: body.token === stale && status === 200 ? 401 : status
+    }) });
+    await flush();
+    assert.equal(page.calls[1].body.token, stale);
+    assert.equal(page.calls.length, status === 403 ? 2 : 4);
+    if (status !== 403) {
+      assert.equal(page.calls[2].url, base + "/api/presence/recognize");
+      assert.equal(page.calls[3].body.token, token);
+    }
+    assert.equal(values.get(key), status === 200 ? token : undefined);
+  }
+  const revoked = visit(site, { values: new Map([[key, stale]]), play: () => ({ status: 401 }) });
+  await flush();
+  revoked.listeners.visibilitychange();
+  revoked.tick();
+  await flush();
+  assert.equal(revoked.calls.length, 3);
+  assert.equal(revoked.values.has(key), false);
+  assert.equal(revoked.click().pathname, "/connect");
+});
+
+test("v4 discards late recognition when the user leaves, chooses a popup or changes grants in another tab", async () => {
+  const key = "local:loophole.v2:" + game + ":/";
+  for (const action of ["route", "hide", "popup", "storage"]) {
+    const { promise, resolve } = pending();
+    const page = visit(site, { grant: randomToken(32), recognitionWait: promise });
+    await flush();
+    const signal = page.calls[1].options.signal!;
+    assert.equal(signal.aborted, false);
+    if (action === "route") {
+      page.location.pathname = "/elsewhere";
+      page.listeners.currententrychange();
+      page.location.pathname = "/";
+      page.listeners.popstate();
+    } else if (action === "hide") {
+      page.listeners.pagehide();
+      page.listeners.pageshow();
+    } else if (action === "storage") {
+      page.values.set(key, token);
+      page.listeners.storage({ key: key.slice("local:".length) });
+    } else {
+      page.pair(page.click().searchParams.get("nonce")!);
+    }
+    assert.equal(signal.aborted, true, action);
+    resolve();
+    await flush();
+    const paired = action === "popup" || action === "storage";
+    assert.equal(page.values.get(key), paired ? token : undefined);
+    assert.equal(page.calls.length, paired ? 3 : 2);
+    if (paired) assert.equal(page.calls[2].body.token, token);
+  }
+});
+
+test("v4 ignores older live responses once a more recent answer marks play private", async () => {
+  const { promise, resolve } = pending();
+  let first = true;
+  const page = visit(site, { grant: token, play: () => ({ sharing: first, wait: first ? promise : undefined }) });
+  await flush();
+  first = false;
+  page.tick();
+  await flush();
+  assert.match(page.button.title, /^Private\./);
+  resolve();
+  await flush();
+  assert.match(page.button.title, /^Private\./);
+});
