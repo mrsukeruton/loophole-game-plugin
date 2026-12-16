@@ -1,5 +1,6 @@
 // Installation and play requests omit cookies. Only recognition checks for a
 // browser opt-in. No request includes the game page's query string or hash.
+// Friends and screenshots stay inside Loophole's own frame.
 export {};
 type Action = "pulse" | "pause" | "stop" | "disconnect";
 const validToken = (s: unknown): s is string => typeof s === "string" && /^[A-Za-z0-9_-]{43}$/.test(s);
@@ -150,7 +151,8 @@ function badge(base: string, activate: () => void) {
     render();
   };
   button.onblur = () => { keyboard = false; button.style.outline = ""; render(); };
-  host.attachShadow({ mode: "open" }).append(button);
+  const root = host.attachShadow({ mode: "open" });
+  root.append(button);
   document.body.append(host);
   function draw(status: string, title: string, dot?: string) {
     label = status;
@@ -159,7 +161,89 @@ function badge(base: string, activate: () => void) {
     button.setAttribute("aria-label", button.title);
     render();
   }
-  return { draw, host };
+  return { draw, host, root };
+}
+
+// The menu is a Loophole page in a frame. This page can't read the visitor's name,
+// friends or screenshots from it.
+function menu(base: string, root: ShadowRoot, host: HTMLElement, query: Record<string, string>, disconnect: () => void) {
+  const source = new URL("/presence/menu", base);
+  source.search = new URLSearchParams(query).toString();
+  let panel: HTMLElement | undefined;
+  let frame: HTMLIFrameElement | undefined;
+  let restore = 0;
+  let ready = false;
+  const visible = (on: boolean) => { host.style.opacity = on ? "1" : "0"; };
+  const outside = (event: Event) => { if (!event.composedPath().includes(host)) close(); };
+  const escape = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
+
+  function control(text: string, run: () => void) {
+    const button = document.createElement("button");
+    button.type = "button";
+    button.textContent = text;
+    button.style.cssText = "all:unset;box-sizing:border-box;min-height:40px;padding:10px 14px;cursor:pointer;color:#b9a9d8;font:600 13px/1.4 system-ui,sans-serif";
+    button.onfocus = () => { if (button.matches(":focus-visible")) button.style.outline = "2px solid #4de8ff"; };
+    button.onblur = () => { button.style.outline = ""; };
+    button.onclick = event => { event.stopPropagation(); run(); };
+    return button;
+  }
+  function close() {
+    if (!panel) return;
+    clearTimeout(restore);
+    visible(true);
+    panel.remove();
+    panel = frame = undefined;
+    document.removeEventListener("pointerdown", outside, true);
+    document.removeEventListener("keydown", escape);
+  }
+  function separate() {
+    const url = new URL(source.href);
+    url.searchParams.set("window", "1");
+    window.open(url, "loophole-menu", "popup,width=380,height=640");
+    close();
+  }
+  function open() {
+    try {
+      // Tells the browser which site a captured tab belongs to, so the menu can check it.
+      (navigator.mediaDevices as MediaDevices & { setCaptureHandleConfig?: (config: object) => void })
+        ?.setCaptureHandleConfig?.({ handle: query.game, exposeOrigin: true, permittedOrigins: [base] });
+    } catch { /* Framed pages can't be captured. The rest of the menu works. */ }
+    ready = false;
+    const box = panel = document.createElement("div");
+    box.setAttribute("role", "dialog");
+    box.setAttribute("aria-label", "Loophole menu");
+    box.style.cssText = "position:absolute;right:0;bottom:calc(100% + 8px);width:min(320px,calc(100vw - 16px));overflow:hidden;border:1px solid #4de8ff66;background:#0d0921;box-shadow:0 14px 44px #000b";
+    const view = frame = document.createElement("iframe");
+    view.title = "Loophole";
+    view.allow = "display-capture";
+    // A fixed height, because a changing one would hint at how many friends are online.
+    view.style.cssText = "display:block;width:100%;height:min(380px,calc(100vh - 120px));border:0;color-scheme:dark";
+    if (window.top === window) view.src = source.href;
+    const foot = document.createElement("div");
+    foot.style.cssText = "display:flex;justify-content:space-between;border-top:1px solid #3b2f5e";
+    foot.append(control("Disconnect", () => { close(); disconnect(); }), control("Close", close));
+    box.append(view, foot);
+    root.append(box);
+    document.addEventListener("pointerdown", outside, true);
+    document.addEventListener("keydown", escape);
+    // A strict page policy can block the frame. The same menu opens in its own window.
+    window.setTimeout(() => {
+      if (frame === view && !ready) view.replaceWith(control("Open the Loophole menu in a window", separate));
+    }, view.src ? 5_000 : 0);
+  }
+  function receive(event: MessageEvent) {
+    if (!frame || event.origin !== base || event.source !== frame.contentWindow || event.data?.type !== "loophole:menu") return false;
+    const { state } = event.data;
+    if (state === "ready") ready = true;
+    else if (state === "close") close();
+    else if (state === "hide" || state === "show") {
+      clearTimeout(restore);
+      visible(state === "show");
+      if (state === "hide") restore = window.setTimeout(() => visible(true), 8_000);
+    }
+    return true;
+  }
+  return { toggle: () => panel ? close() : open(), close, receive };
 }
 
 function boot(base: string, game: string, marker?: string) {
@@ -224,18 +308,9 @@ function boot(base: string, game: string, marker?: string) {
     finally { clearTimeout(timeout); }
   }
 
-  const { draw, host } = badge(base, () => {
+  const { draw, host, root } = badge(base, () => {
     if (!here()) return;
-    if (token) {
-      if (confirm("Disconnect Loophole and stop sharing this experience?")) {
-        cancelRecognition();
-        void send("disconnect");
-        forget();
-        // Honor the player's choice locally even if the request failed.
-        try { storage().setItem(disconnected, "1"); } catch { /* Storage unavailable. */ }
-      }
-      return;
-    }
+    if (token) return panel.toggle();
     cancelRecognition();
     setup = null;
     try {
@@ -249,8 +324,17 @@ function boot(base: string, game: string, marker?: string) {
     draw("Allow popups", "Allow popups to connect Loophole, then try again", "#ffc070");
   });
 
+  const panel = menu(base, root, host, { game, origin, path }, () => {
+    if (!token || !confirm("Disconnect Loophole and stop sharing this experience?")) return;
+    cancelRecognition();
+    void send("disconnect");
+    forget();
+    // Honor the player's choice locally even if the request failed.
+    try { storage().setItem(disconnected, "1"); } catch { /* Storage unavailable. */ }
+  });
+
   function show(label: string, color?: string) {
-    draw(label, token ? "Disconnect Loophole" : "Connect Loophole to share your live status", color);
+    draw(label, token ? "Open the Loophole menu" : "Connect Loophole to share your live status", color);
   }
 
   function forget(remove = true) {
@@ -263,6 +347,7 @@ function boot(base: string, game: string, marker?: string) {
     active = paused = false;
     clearInterval(timer);
     timer = 0;
+    panel.close();
     show("Loophole");
   }
 
@@ -378,6 +463,7 @@ function boot(base: string, game: string, marker?: string) {
     refresh();
   });
   window.addEventListener("message", event => {
+    if (panel.receive(event)) return;
     if (event.origin !== base || event.data?.type !== "loophole:pair" ||
         !validToken(event.data.token) || !here() || token) return;
     const old = !!setup && setup === event.source && window.opener === setup && location.hash === "#loophole-connect";

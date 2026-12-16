@@ -60,12 +60,16 @@ function visit(url: string, config: {
     navigation: {addEventListener}, addEventListener, setTimeout,
     setInterval(fn: () => void, ms: number) { tick = fn; interval = ms; return 1; }
   };
-  const element = () => ({
-    style: { display: "", color: "" }, title: "", addEventListener, setAttribute() {},
+  const frameWindow = {};
+  const element = (name = "") => ({
+    name, style: { display: "", color: "", opacity: "" }, title: "", addEventListener, setAttribute() {},
+    src: "", allow: "", textContent: "", onclick: undefined as undefined | ((event: object) => void),
+    removed: false, remove() { this.removed = true; }, contentWindow: frameWindow,
     children: [] as { style: { color: string } }[],
     append(...nodes: { style: { color: string } }[]) { this.children.push(...nodes); },
     attachShadow: () => ({ append() {} })
   });
+  const created: ReturnType<typeof element>[] = [];
   let host: ReturnType<typeof element> | undefined;
   const button = element();
   const document = {
@@ -73,8 +77,17 @@ function visit(url: string, config: {
       src: config.src ?? base + "/l/v4.js?game=" + game,
       dataset: { lhProject: config.project ?? game, lhToken: config.marker ?? (config.project === "kanso" ? undefined : marker) }
     },
-    createElement: (name: string) => name === "button" ? button : element(),
-    createElementNS: element, getElementById: () => host, addEventListener,
+    // The badge is the first button. The menu creates its own.
+    createElement(name: string) {
+      if (name === "button" && !created.some(node => node.name === name)) {
+        created.push(Object.assign(element(name), { onclick: undefined }));
+        return button;
+      }
+      const node = element(name);
+      created.push(node);
+      return node;
+    },
+    createElementNS: () => element(), getElementById: () => host, addEventListener, removeEventListener() {},
     body: { append(node: typeof host) { host = node; } },
     visibilityState: "visible", prerendering: config.prerender
   };
@@ -105,6 +118,15 @@ function visit(url: string, config: {
     calls, values, listeners, replies, popup, document, location, host, button, window,
     interval: () => interval, tick: () => tick(), nonceCount: () => nonceCount,
     click() { listeners.click({ stopPropagation() {} }); return connect!; },
+    created,
+    open: () => created.filter(node => node.name === "iframe" && !node.removed && !created.some(box => box.removed && box.children.includes(node as never))),
+    disconnect() {
+      listeners.click({ stopPropagation() {} });
+      created.filter(node => node.textContent === "Disconnect").at(-1)!.onclick!({ stopPropagation() {} });
+    },
+    menu(data: object, source: object = frameWindow, origin = base) {
+      listeners.message({ source, origin, data: { type: "loophole:menu", ...data } });
+    },
     pair(nonce?: string, source = popup, origin = base) {
       listeners.message({ source, origin, data: { type: "loophole:pair", nonce, token } });
     }
@@ -239,7 +261,7 @@ test("v4 restores a v3 root grant for the same game and lets its owner disconnec
   assert.deepEqual(page.calls[0].body, { game, path: "/", marker });
   assert.equal(page.calls[1].body.action, "pulse");
   assert.equal(page.calls[1].body.token, token);
-  page.click();
+  page.disconnect();
   assert.equal(page.calls[2].body.action, "disconnect");
   assert.equal(values.has(key), false);
   page.tick();
@@ -283,7 +305,7 @@ test("v4 recognizes a browser opt-in once after verification, then counts privat
   assert.match(page.button.title, /^Live\./);
   assert.equal(page.button.children[2].style.color, "#5fff8f");
   assert.equal(page.calls.filter(c => c.options.credentials === "include").length, 1);
-  assert.ok(Buffer.byteLength(program) < 10_000);
+  assert.ok(Buffer.byteLength(program) < 12_500);
 });
 
 test("v4 skips recognition inside frames and keeps manual Connect when browser recognition is unavailable", async () => {
@@ -323,7 +345,7 @@ test("v4 accepts cached verification and disconnect blocks recognition even if t
   assert.equal(page.calls.length, 2);
   assert.equal(page.calls[0].url, base + "/api/presence/recognize");
   assert.equal(values.get(key), token);
-  page.click();
+  page.disconnect();
   await flush();
   assert.equal(page.calls[2].body.action, "disconnect");
   assert.equal(values.has(key), false);
@@ -459,7 +481,7 @@ test("Kansō recognizes a player only after Play, then pauses, stops and honors 
     page.tick();
     page.listeners.pagehide();
     page.listeners.pageshow();
-    page.click();
+    page.disconnect();
     await flush();
     assert.deepEqual(page.calls.slice(1).map(c => c.body.action), ["pulse","pause","pause","stop","pause","disconnect"]);
     assert.deepEqual(events, [{ event: "other" }, playEvent]);
@@ -517,11 +539,41 @@ test("Kansō skips automatic pairing on legacy setup and can disconnect a legacy
   assert.equal(setup.calls.length, 0);
   setup.pair();
   await flush();
-  setup.click();
+  setup.disconnect();
   assert.equal(setup.calls[1].url, base + "/api/presence/kanso/play");
   assert.equal(setup.calls[1].body.action, "disconnect");
   assert.equal(setup.values.has(priorKey), false);
   const reload = visit(roots[0], { ...pilot, events: [playEvent], values: setup.values, grant: token });
   await flush();
   assert.equal(reload.calls.length, 0);
+});
+
+test("v4 opens Loophole's own menu on click and passes the page nothing about the visitor", async () => {
+  const page = visit(site + "/Play/?q=private#secret", { values: new Map([["session:loophole.v2:" + game + ":/Play", token]]) });
+  await flush();
+  const requests = page.calls.length;
+  assert.match(page.button.title, /Open the Loophole menu$/);
+  page.listeners.click({ stopPropagation() {} });
+  const [frame] = page.open();
+  const url = new URL(frame.src);
+  assert.equal(url.origin + url.pathname, base + "/presence/menu");
+  assert.deepEqual(Object.fromEntries(url.searchParams), { game, origin: site, path: "/Play" });
+  assert.ok(!frame.src.includes(token) && !frame.src.includes(marker));
+  assert.equal(frame.allow, "display-capture");
+  assert.equal(page.calls.length, requests);
+
+  // Only the menu's own frame on Loophole's origin can control it.
+  page.menu({ state: "close" }, {});
+  page.menu({ state: "close" }, undefined, "https://other.example");
+  assert.equal(page.open().length, 1);
+  page.menu({ state: "hide" });
+  assert.equal(page.host!.style.opacity, "0");
+  page.menu({ state: "show" });
+  assert.equal(page.host!.style.opacity, "1");
+  page.menu({ state: "close" });
+  assert.equal(page.open().length, 0);
+  page.listeners.click({ stopPropagation() {} });
+  assert.equal(page.open().length, 1);
+  page.listeners.click({ stopPropagation() {} });
+  assert.equal(page.open().length, 0);
 });

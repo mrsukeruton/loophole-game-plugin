@@ -14,7 +14,7 @@ If you already have a snippet, **Copy for agent** in [Manage experiences](https:
 
 ## Install by hand
 
-1. [Add an experience](https://loophole.network/creator/new). Enter a title. Choose **Interactive site** for a map, drawing tool or other interactive page, or **Game** for a browser game. Choose **Get plugin**.
+1. [Add an experience](https://loophole.network/creator/new). Enter a title. Choose **Interactive site** for a map, drawing tool or other interactive page, or **Game** for a browser game. Choose **Get your snippet**.
 2. Choose **Copy snippet**. Paste the whole line once before `</head>` in the HTML of the page you want to share.
 3. Publish and visit the final public HTTPS address first. Once your experience shows **Installed** in [Manage experiences](https://loophole.network/creator), choose **Share your experience** to copy its link.
 
@@ -36,7 +36,7 @@ Each experience needs its own snippet and a distinct public hostname or path. Qu
 ## Check the installation
 
 - **Waiting for install?** Make sure the page opens without signing in. Check for the script in **View page source**. Loophole reads the initial HTML, so a script added later by JavaScript won’t verify. Try **Check installation manually** in Manage experiences.
-- **Missing badge?** Use a public HTTPS page that allows external scripts. Vercel and GitHub Pages work without a custom domain. Localhost and isolated sandbox previews won’t work. If you use a content security policy, allow `https://loophole.network` for scripts, connections and the logo image.
+- **Missing badge?** Use a public HTTPS page that allows external scripts. Vercel and GitHub Pages work without a custom domain. Localhost and isolated sandbox previews won’t work. If you use a content security policy, allow `https://loophole.network` for scripts, connections, frames and the logo image. If frames are blocked, the badge menu opens in its own window.
 - **Wrong public link?** Loophole links to the first verified page. Publish the same snippet on the intended page. Under **Experience settings**, choose **Change public link**.
 
 ## What runs on the page
@@ -44,6 +44,8 @@ Each experience needs its own snippet and a distinct public hostname or path. Qu
 The [browser code](src/v4.ts) has no runtime dependencies. It loads the badge and checks installation using the experience ID, public install marker and page path. The browser supplies the origin. Use a public path without personal details.
 
 The plugin checks for a saved connection. On a top-level page it can also check for a separate Loophole auto-connect cookie if the visitor enabled **Auto-connect on this browser** in [their account](https://loophole.network/account#sharing). The recognition request uses the same installation details. The site never receives the Loophole account cookie or player identity. If third-party cookies are blocked, visitors can use the badge to connect.
+
+Clicking the connected badge opens a menu with the visitor’s online friends, a screenshot button and **Disconnect**. The menu is a Loophole page in a frame, so your page can’t read names, friends or screenshots from it. It loads when the visitor opens it. The frame has permission to ask for a tab capture. The browser shows its own prompt each time, and Loophole receives a screenshot when the visitor chooses **Share**. To let the menu check which tab was captured, the plugin sets the page’s [capture handle](https://developer.mozilla.org/docs/Web/API/MediaDevices/setCaptureHandleConfig) to the experience ID, visible to Loophole only. Screenshots work in Chrome and Edge on a computer.
 
 Once connected, the plugin sends an experience-specific grant, experience ID, path, random tab ID, sequence number and activity state. These requests omit cookies, referrers, query strings and fragments. Connections use local storage at the site root or session storage on a subpath.
 

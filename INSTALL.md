@@ -8,7 +8,7 @@ Loophole adds a small badge to an interactive site or browser game. Visitors who
 
 ## For the creator
 
-1. [Add an experience](https://loophole.network/creator/new). Enter the title, leave **Interactive site** selected or choose **Game**, then choose **Get plugin**. Already have a snippet? Find it in [Manage experiences](https://loophole.network/creator).
+1. [Add an experience](https://loophole.network/creator/new). Enter the title, choose **Game** or **Interactive site**, then choose **Get your snippet**. Already have a snippet? Find it in [Manage experiences](https://loophole.network/creator).
 2. Choose **Copy for agent** and paste the instruction into your coding agent. It includes your one line of HTML. Your agent needs no password or account access.
 3. Publish the page and visit its final public address first. Loophole links to the first page it verifies. Once the experience shows **Installed** in Manage experiences, **Share your experience** copies that link.
 
@@ -23,7 +23,7 @@ Loophole adds a small badge to an interactive site or browser game. Visitors who
 
 The badge checks the published page with Loophole using the site origin, page path, experience ID and public installation marker. The hosted plugin updates on the next page load.
 
-Visitors can tap the badge to connect or disconnect. Visitors who opt into auto-connect can start a session on verified pages without a prompt when their browser permits it. A connection is specific to the experience. The site does not receive the visitor’s Loophole account cookie.
+Visitors can tap the badge to connect. Once connected, it opens a small Loophole menu with online friends, screenshots and **Disconnect**. Your page can’t read that menu. Visitors who opt into auto-connect can start a session on verified pages without a prompt when their browser permits it. A connection is specific to the experience. The site does not receive the visitor’s Loophole account cookie.
 
 While connected, the plugin checks in with an experience-specific authorization, tab identifier and activity state. Each experience keeps counting in the background until the last tab for that experience closes or leaves the page. Duplicate tabs count once. A session expires after 30 minutes without updates.
 
