@@ -143,50 +143,6 @@ function badge(base: string, activate: () => void) {
   return { draw, host, root };
 }
 
-// The game's own canvas, copied here when the visitor asks for a screenshot, so no browser
-// prompt is needed. A cleared WebGL buffer reads as one flat colour, so a few frames are tried.
-async function snapshot(): Promise<Blob | null> {
-  const shown = (canvas: HTMLCanvasElement) => {
-    const box = canvas.getBoundingClientRect();
-    return box.width * box.height;
-  };
-  const target = Array.from(document.querySelectorAll("canvas"))
-    .filter(canvas => canvas.width >= 320 && canvas.height >= 180 && shown(canvas) > 0)
-    .sort((a, b) => shown(b) - shown(a))[0];
-  if (!target) return null;
-  const scale = Math.min(1, 2560 / target.width);
-  for (let attempt = 0; attempt < 6; attempt++) {
-    const copy = await new Promise<HTMLCanvasElement | null>(done => requestAnimationFrame(() => {
-      try {
-        const out = document.createElement("canvas");
-        out.width = Math.round(target.width * scale);
-        out.height = Math.round(target.height * scale);
-        out.getContext("2d")!.drawImage(target, 0, 0, out.width, out.height);
-        done(out);
-      } catch { done(null); }
-    }));
-    if (!copy) return null;
-    try {
-      const probe = document.createElement("canvas");
-      probe.width = 16;
-      probe.height = 10;
-      const context = probe.getContext("2d")!;
-      context.drawImage(copy, 0, 0, 16, 10);
-      const pixels = context.getImageData(0, 0, 16, 10).data;
-      let varied = false;
-      for (let i = 4; i < pixels.length && !varied; i += 4) {
-        varied = pixels[i + 3] > 8 && (pixels[i] !== pixels[0] || pixels[i + 1] !== pixels[1] || pixels[i + 2] !== pixels[2]);
-      }
-      if (!varied) continue;
-    } catch {
-      // A canvas that drew images from other sites can't be read. The menu falls back to the browser prompt.
-      return null;
-    }
-    return new Promise(done => copy.toBlob(blob => done(blob), "image/webp", 0.92));
-  }
-  return null;
-}
-
 // The menu is a Loophole page in a frame. This page can't read the visitor's name,
 // friends or screenshots from it.
 function menu(base: string, root: ShadowRoot, host: HTMLElement, query: Record<string, string>, disconnect: () => void) {
@@ -210,6 +166,15 @@ function menu(base: string, root: ShadowRoot, host: HTMLElement, query: Record<s
     button.onblur = () => { button.style.outline = ""; };
     button.onclick = event => { event.stopPropagation(); run(); };
     return button;
+  }
+  // A camera flash once the menu has its screenshot. It's drawn after the capture, so the shot never shows it.
+  function flash() {
+    const cover = document.createElement("div");
+    const soft = window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
+    cover.style.cssText = `position:fixed;inset:0;pointer-events:none;background:#fff;opacity:${soft ? 0.35 : 0.85};transition:opacity .35s ease-out`;
+    root.append(cover);
+    requestAnimationFrame(() => requestAnimationFrame(() => { cover.style.opacity = "0"; }));
+    window.setTimeout(() => cover.remove(), 450);
   }
   function close() {
     if (!panel) return;
@@ -238,7 +203,7 @@ function menu(base: string, root: ShadowRoot, host: HTMLElement, query: Record<s
     box.style.cssText = "position:absolute;right:0;bottom:calc(100% + 8px);width:min(320px,calc(100vw - 16px));overflow:hidden;border:1px solid #4de8ff66;background:#0d0921;box-shadow:0 14px 44px #000b";
     const view = frame = document.createElement("iframe");
     view.title = "Loophole";
-    view.allow = "display-capture; clipboard-write; web-share";
+    view.allow = "display-capture; clipboard-write";
     // A fixed height, because a changing one would hint at how many friends are online.
     view.style.cssText = "display:block;width:100%;height:min(380px,calc(100vh - 120px));border:0;color-scheme:dark";
     if (window.top === window) view.src = source.href;
@@ -275,10 +240,7 @@ function menu(base: string, root: ShadowRoot, host: HTMLElement, query: Record<s
       if (state === "ready") ready = true;
       else if (state === "close") close();
       else if (state === "window") separate();
-      else if (state === "snap") {
-        const reply = event.source as Window;
-        void snapshot().catch(() => null).then(image => reply.postMessage({ type: "loophole:menu", state: "snap", image }, base));
-      }
+      else if (state === "flash") flash();
     }
     return true;
   }
