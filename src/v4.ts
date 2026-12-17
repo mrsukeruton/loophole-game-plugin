@@ -238,7 +238,7 @@ function menu(base: string, root: ShadowRoot, host: HTMLElement, query: Record<s
     box.style.cssText = "position:absolute;right:0;bottom:calc(100% + 8px);width:min(320px,calc(100vw - 16px));overflow:hidden;border:1px solid #4de8ff66;background:#0d0921;box-shadow:0 14px 44px #000b";
     const view = frame = document.createElement("iframe");
     view.title = "Loophole";
-    view.allow = "display-capture";
+    view.allow = "display-capture; clipboard-write; web-share";
     // A fixed height, because a changing one would hint at how many friends are online.
     view.style.cssText = "display:block;width:100%;height:min(380px,calc(100vh - 120px));border:0;color-scheme:dark";
     if (window.top === window) view.src = source.href;

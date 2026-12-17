@@ -575,7 +575,7 @@ test("v4 opens Loophole's own menu on click and passes the page nothing about th
   assert.equal(url.origin + url.pathname, base + "/presence/menu");
   assert.deepEqual(Object.fromEntries(url.searchParams), { game, origin: site, path: "/Play" });
   assert.ok(!frame.src.includes(token) && !frame.src.includes(marker));
-  assert.equal(frame.allow, "display-capture");
+  assert.equal(frame.allow, "display-capture; clipboard-write; web-share");
   assert.equal(page.calls.length, requests);
 
   // Only the menu's own frame on Loophole's origin can control it.
