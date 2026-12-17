@@ -1,6 +1,6 @@
-// Installation and play requests omit cookies. Only recognition checks for a
-// browser opt-in. No request includes the game page's query string or hash.
-// Friends and screenshots stay inside Loophole's own frame.
+// Installation and play requests omit cookies. Recognition checks for a browser opt-in,
+// and Loophole's own menu and notification frames use their own cookie. The page never
+// sees either. No request includes the game page's query string or hash.
 export {};
 type Action = "pulse" | "pause" | "stop" | "disconnect";
 const validToken = (s: unknown): s is string => typeof s === "string" && /^[A-Za-z0-9_-]{43}$/.test(s);
@@ -173,6 +173,7 @@ function menu(base: string, root: ShadowRoot, host: HTMLElement, query: Record<s
   let frame: HTMLIFrameElement | undefined;
   let restore = 0;
   let ready = false;
+  let note: HTMLIFrameElement | undefined;
   const visible = (on: boolean) => { host.style.opacity = on ? "1" : "0"; };
   const outside = (event: Event) => { if (!event.composedPath().includes(host)) close(); };
   const escape = (event: KeyboardEvent) => { if (event.key === "Escape") close(); };
@@ -199,8 +200,7 @@ function menu(base: string, root: ShadowRoot, host: HTMLElement, query: Record<s
   function separate() {
     const url = new URL(source.href);
     url.searchParams.set("window", "1");
-    window.open(url, "loophole-menu", "popup,width=380,height=640");
-    close();
+    if (window.open(url, "loophole-menu", "popup,width=380,height=640")) close();
   }
   function open() {
     try {
@@ -232,18 +232,45 @@ function menu(base: string, root: ShadowRoot, host: HTMLElement, query: Record<s
     }, view.src ? 5_000 : 0);
   }
   function receive(event: MessageEvent) {
-    if (!frame || event.origin !== base || event.source !== frame.contentWindow || event.data?.type !== "loophole:menu") return false;
+    if (event.origin !== base) return false;
+    if (event.data?.type === "loophole:dot") {
+      if (note && event.source === note.contentWindow) note.style.visibility = "visible";
+      return true;
+    }
+    if (event.data?.type !== "loophole:menu") return false;
     const { state } = event.data;
-    if (state === "ready") ready = true;
-    else if (state === "close") close();
-    else if (state === "hide" || state === "show") {
+    if (state === "hide" || state === "show") {
       clearTimeout(restore);
       visible(state === "show");
-      if (state === "hide") restore = window.setTimeout(() => visible(true), 8_000);
+      if (state === "hide") {
+        restore = window.setTimeout(() => visible(true), 8_000);
+        // Confirm once the page has painted without the badge and menu.
+        requestAnimationFrame(() => requestAnimationFrame(() =>
+          (event.source as Window | null)?.postMessage({ type: "loophole:menu", state: "hidden" }, base)));
+      }
+    } else if (event.source === frame?.contentWindow) {
+      if (state === "ready") ready = true;
+      else if (state === "close") close();
+      else if (state === "window") separate();
     }
     return true;
   }
-  return { toggle: () => panel ? close() : open(), close, receive };
+  // A yellow dot when something is new, drawn by Loophole so this page can't tell.
+  function dot(on: boolean) {
+    if (!on || window.top !== window) {
+      note?.remove();
+      note = undefined;
+    } else if (!note) {
+      const view = note = document.createElement("iframe");
+      view.src = new URL("/presence/menu/dot" + source.search, base).href;
+      view.tabIndex = -1;
+      view.setAttribute("aria-hidden", "true");
+      // Hidden until it loads, so a page that blocks frames never shows an error box.
+      view.style.cssText = "position:absolute;top:-5px;right:-5px;width:14px;height:14px;border:0;pointer-events:none;color-scheme:normal;background:transparent;visibility:hidden";
+      root.append(view);
+    }
+  }
+  return { toggle: () => panel ? close() : open(), close, receive, dot };
 }
 
 function boot(base: string, game: string, marker?: string) {
@@ -348,6 +375,7 @@ function boot(base: string, game: string, marker?: string) {
     clearInterval(timer);
     timer = 0;
     panel.close();
+    panel.dot(false);
     show("Loophole");
   }
 
@@ -432,6 +460,7 @@ function boot(base: string, game: string, marker?: string) {
     token = value;
     legacy = old;
     tab = randomId();
+    panel.dot(true);
     show("Linked", "#4de8ff");
   }
   function restore() {

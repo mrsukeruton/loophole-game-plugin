@@ -60,7 +60,8 @@ function visit(url: string, config: {
     navigation: {addEventListener}, addEventListener, setTimeout,
     setInterval(fn: () => void, ms: number) { tick = fn; interval = ms; return 1; }
   };
-  const frameWindow = {};
+  const told: string[] = [];
+  const frameWindow = { postMessage(data: {state: string}, origin: string) { assert.equal(origin, base); told.push(data.state); } };
   const element = (name = "") => ({
     name, style: { display: "", color: "", opacity: "" }, title: "", addEventListener, setAttribute() {},
     src: "", allow: "", textContent: "", onclick: undefined as undefined | ((event: object) => void),
@@ -94,7 +95,7 @@ function visit(url: string, config: {
   runInNewContext(program, {
     window, document, location, localStorage: storage("local:"), sessionStorage: storage("session:"),
     history: { replaceState(_state: unknown, _title: string, url: string) { location.href = new URL(url, location).href; } },
-    URL, URLSearchParams, confirm: () => true, setTimeout, clearTimeout, clearInterval() {}, AbortController,
+    URL, URLSearchParams, confirm: () => true, requestAnimationFrame: (run: () => void) => { run(); }, setTimeout, clearTimeout, clearInterval() {}, AbortController,
     crypto: { getRandomValues(buf: Uint8Array<ArrayBuffer>) { nonceCount++; return crypto.getRandomValues(buf); } },
     async fetch(url: string, options: RequestInit) {
       const body = JSON.parse(String(options.body));
@@ -118,8 +119,9 @@ function visit(url: string, config: {
     calls, values, listeners, replies, popup, document, location, host, button, window,
     interval: () => interval, tick: () => tick(), nonceCount: () => nonceCount,
     click() { listeners.click({ stopPropagation() {} }); return connect!; },
-    created,
-    open: () => created.filter(node => node.name === "iframe" && !node.removed && !created.some(box => box.removed && box.children.includes(node as never))),
+    created, told,
+    dots: () => created.filter(node => node.name === "iframe" && !node.removed && node.src.includes("/presence/menu/dot")),
+    open: () => created.filter(node => node.name === "iframe" && !node.removed && !node.src.includes("/presence/menu/dot") && !created.some(box => box.removed && box.children.includes(node as never))),
     disconnect() {
       listeners.click({ stopPropagation() {} });
       created.filter(node => node.textContent === "Disconnect").at(-1)!.onclick!({ stopPropagation() {} });
@@ -305,7 +307,7 @@ test("v4 recognizes a browser opt-in once after verification, then counts privat
   assert.match(page.button.title, /^Live\./);
   assert.equal(page.button.children[2].style.color, "#5fff8f");
   assert.equal(page.calls.filter(c => c.options.credentials === "include").length, 1);
-  assert.ok(Buffer.byteLength(program) < 12_500);
+  assert.ok(Buffer.byteLength(program) < 13_250);
 });
 
 test("v4 skips recognition inside frames and keeps manual Connect when browser recognition is unavailable", async () => {
@@ -566,8 +568,11 @@ test("v4 opens Loophole's own menu on click and passes the page nothing about th
   page.menu({ state: "close" }, {});
   page.menu({ state: "close" }, undefined, "https://other.example");
   assert.equal(page.open().length, 1);
+  page.menu({ state: "hide" }, undefined, "https://other.example");
+  assert.notEqual(page.host!.style.opacity, "0");
   page.menu({ state: "hide" });
   assert.equal(page.host!.style.opacity, "0");
+  assert.deepEqual(page.told, ["hidden"]);
   page.menu({ state: "show" });
   assert.equal(page.host!.style.opacity, "1");
   page.menu({ state: "close" });
@@ -576,4 +581,51 @@ test("v4 opens Loophole's own menu on click and passes the page nothing about th
   assert.equal(page.open().length, 1);
   page.listeners.click({ stopPropagation() {} });
   assert.equal(page.open().length, 0);
+});
+
+test("v4 hides its badge and menu for a capture from Loophole's separate window", async () => {
+  const page = visit(site, { values: new Map([["local:loophole.v2:" + game + ":/", token]]) });
+  await flush();
+  page.listeners.click({ stopPropagation() {} });
+  page.menu({ state: "window" });
+  assert.equal(page.open().length, 0);
+  // The window opens the menu too, and has no frame in this page.
+  const replies: string[] = [];
+  const separate = { postMessage(data: {state: string}, origin: string) { assert.equal(origin, base); replies.push(data.state); } };
+  page.listeners.click({ stopPropagation() {} });
+  page.menu({ state: "hide" }, separate);
+  assert.equal(page.host!.style.opacity, "0");
+  assert.deepEqual(replies, ["hidden"]);
+  page.menu({ state: "show" }, separate);
+  assert.equal(page.host!.style.opacity, "1");
+  // Hiding is all it can do from there.
+  page.menu({ state: "close" }, separate);
+  assert.equal(page.open().length, 1);
+  page.listeners.click({ stopPropagation() {} });
+  assert.equal(page.open().length, 0);
+});
+
+test("v4 shows Loophole's notification dot only while connected and never reads it", async () => {
+  const key = "session:loophole.v2:" + game + ":/Play";
+  const page = visit(site + "/Play?private=1", { values: new Map([[key, token]]) });
+  await flush();
+  const [dot] = page.dots();
+  const url = new URL(dot.src);
+  assert.equal(url.origin + url.pathname, base + "/presence/menu/dot");
+  assert.deepEqual(Object.fromEntries(url.searchParams), { game, origin: site, path: "/Play" });
+  assert.match(dot.style.cssText, /pointer-events:none.*visibility:hidden/);
+  // Shown only when Loophole's own frame says it loaded.
+  page.listeners.message({ source: {}, origin: base, data: { type: "loophole:dot" } });
+  page.listeners.message({ source: dot.contentWindow, origin: "https://other.example", data: { type: "loophole:dot" } });
+  assert.equal((dot.style as { visibility?: string }).visibility, undefined);
+  page.listeners.message({ source: dot.contentWindow, origin: base, data: { type: "loophole:dot" } });
+  assert.equal((dot.style as { visibility?: string }).visibility, "visible");
+  assert.equal(page.dots().length, 1);
+  page.disconnect();
+  await flush();
+  assert.equal(page.dots().length, 0);
+  const framed = visit(site, { framed: true, values: new Map([["local:loophole.v2:" + game + ":/", token]]) });
+  await flush();
+  assert.equal(framed.dots().length, 0);
+  assert.equal(visit(site + "/Other").dots().length, 0);
 });
