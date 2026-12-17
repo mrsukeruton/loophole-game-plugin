@@ -8,14 +8,14 @@ Loophole adds a small badge to an interactive site or browser game. Visitors who
 
 ## For the creator
 
-1. [Add an experience](https://loophole.network/creator/new). Enter the title, choose **Game** or **Interactive site**, then choose **Get your snippet**. Already have a snippet? Find it in [Manage experiences](https://loophole.network/creator).
+1. [Add an experience](https://loophole.network/creator/new). Enter the title, choose **Game** or **Interactive site**, then choose **Get your snippet**. Already have a snippet? Find it in [Manage experiences](https://loophole.network/creator). If players already opened your page on Loophole and it shows as **Unclaimed**, choose **Claim this experience** on its Loophole page instead, so its players and history stay with it.
 2. Choose **Copy for agent** and paste the instruction into your coding agent. It includes your one line of HTML. Your agent needs no password or account access.
 3. Publish the page and visit its final public address first. Loophole links to the first page it verifies. Once the experience shows **Installed** in Manage experiences, **Share your experience** copies that link.
 
 ## For the agent
 
 - Use the complete snippet supplied by the creator for this experience. If it’s missing, ask them to copy it from Manage experiences. Never invent an ID or reuse another experience’s snippet.
-- Put the line once in the interactive page’s initial HTML, preferably just before the closing head tag. Keep its address and attributes intact, including the `game` parameter for interactive sites. Use a static or server-rendered page so the snippet appears in View Page Source. Keep it off unrelated pages.
+- Put the line once in the interactive page’s initial HTML, preferably just before the closing head tag. When the creator is claiming a page that’s already on Loophole, use that exact page address. Keep its address and attributes intact, including the `game` parameter for interactive sites. Use a static or server-rendered page so the snippet appears in View Page Source. Keep it off unrelated pages.
 - If the same snippet is already there, leave it alone. Check with the creator before replacing a different Loophole snippet. Preserve the page’s behavior and styling.
 - Run the usual build and check the HTML for exactly one matching snippet. Report the changed file and verification result. Publish only if the creator asks. Avoid opening public preview deployments before the intended public URL.
 
@@ -30,5 +30,7 @@ While connected, the plugin checks in with an experience-specific authorization,
 Visitors can hide their activity for one experience or all of them. Time still accrues privately until they disconnect. Sharing again includes that time. See [sharing settings](https://loophole.network/account#sharing) and [privacy](https://loophole.network/privacy).
 
 ## If the badge doesn’t appear
+
+Inside Loophole’s own player the plugin adds no badge, because the player shows one already. Check the page on its own address.
 
 Use a public HTTPS page that allows external scripts. Vercel and GitHub Pages work without a custom domain. Check the page source and the site’s content security policy. If needed, use **Check installation manually** in Manage experiences. To change the public link, publish the same snippet at the new address and use **Experience settings → Change public link**.

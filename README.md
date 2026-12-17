@@ -33,10 +33,15 @@ Each experience needs its own snippet and a distinct public hostname or path. Qu
 
 </details>
 
+## Claim a page players already found
+
+Players can paste any link into Loophole. If your page shows on Loophole as **Unclaimed**, choose **Claim this experience** on its Loophole page, sign in, and choose **Get the snippet to claim it**. Install that snippet on the same page address. Query strings and fragments don’t count. Once it verifies, the experience is yours: its link, players and play history stay with it, and it opens on your own site from then on.
+
 ## Check the installation
 
 - **Waiting for install?** Make sure the page opens without signing in. Check for the script in **View page source**. Loophole reads the initial HTML, so a script added later by JavaScript won’t verify. Try **Check installation manually** in Manage experiences.
 - **Missing badge?** Use a public HTTPS page that allows external scripts. Vercel and GitHub Pages work without a custom domain. Localhost and isolated sandbox previews won’t work. If you use a content security policy, allow `https://loophole.network` for scripts, connections, frames and the logo image. If frames are blocked, the badge menu opens in its own window and the notification dot doesn’t appear.
+- **Badge missing inside Loophole?** Loophole’s own player already shows a badge, so the plugin doesn’t add a second one there. Claimed experiences open on your site, where the badge appears as usual.
 - **Wrong public link?** Loophole links to the first verified page. Publish the same snippet on the intended page. Under **Experience settings**, choose **Change public link**.
 
 ## What runs on the page
@@ -53,7 +58,19 @@ Once connected, the plugin sends an experience-specific grant, experience ID, pa
 
 Visitors can turn sharing off globally or per experience. Time continues to accrue privately until they disconnect. Sharing again includes that time. Each open experience keeps counting in the background. Duplicate tabs share one clock. Leaving the last tab sends a stop event. Loophole expires a session after 30 minutes without a check-in.
 
+When the page is shown inside Loophole’s own player, the plugin adds no badge and sends nothing. It recognizes the player from the frame’s parent origin or the referrer.
+
 The original Kansō integration uses the same script. Its two fixed home pages skip the installation check and wait for Play before starting recognition or reporting a session. Existing browser connections still work.
+
+## Keep your site out of Loophole
+
+Loophole’s player only opens pages that haven’t joined Loophole. It shows them as they are, with the site’s address and a link to open the original. It never changes, copies or hosts them. It never opens a page that sends `Content-Security-Policy: frame-ancestors` or `X-Frame-Options` to keep other sites from showing it.
+
+To remove your site from Loophole, add this tag inside a page’s `<head>`, publish it, then enter that page at [loophole.network/opt-out](https://loophole.network/opt-out). It takes effect immediately for every page on that site.
+
+```html
+<meta name="loophole" content="opt-out">
+```
 
 ## Build and compare
 
