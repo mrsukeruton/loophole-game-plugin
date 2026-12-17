@@ -22,11 +22,11 @@ function pending() {
 function visit(url: string, config: {
   values?: Map<string, string>; status?: number; ok?: boolean; denied?: boolean;
   marker?: string; project?: string; src?: string; opaque?: boolean; prerender?: boolean;
-  framed?: boolean; grant?: string; recognitionStatus?: number; recognitionWait?: Promise<void>;
+  framed?: boolean; referrer?: string; ancestors?: string[]; grant?: string; recognitionStatus?: number; recognitionWait?: Promise<void>;
   opener?: boolean; events?: { event: string }[];
   play?: (body: Record<string, string>) => { status?: number; sharing?: boolean; wait?: Promise<void> };
 } = {}) {
-  const location = new URL(url);
+  const location = Object.assign(new URL(url), config.ancestors ? { ancestorOrigins: config.ancestors } : {});
   const calls: { url: string; options: RequestInit; body: Record<string, string> }[] = [];
   const listeners: Record<string, (event?: any) => void> = {};
   const addEventListener = (name: string, fn: (event: any) => void) => { listeners[name] = fn; };
@@ -90,7 +90,7 @@ function visit(url: string, config: {
     },
     createElementNS: () => element(), getElementById: () => host, addEventListener, removeEventListener() {},
     body: { append(node: typeof host) { host = node; } },
-    visibilityState: "visible", prerendering: config.prerender
+    visibilityState: "visible", prerendering: config.prerender, referrer: config.referrer ?? ""
   };
   runInNewContext(program, {
     window, document, location, localStorage: storage("local:"), sessionStorage: storage("session:"),
@@ -628,4 +628,18 @@ test("v4 shows Loophole's notification dot only while connected and never reads 
   await flush();
   assert.equal(framed.dots().length, 0);
   assert.equal(visit(site + "/Other").dots().length, 0);
+});
+
+test("v4 stays out of the way inside Loophole's own player, but not in other frames", async () => {
+  for (const config of [{ framed: true, referrer: base + "/games/neon/play" }, { framed: true, ancestors: [base] }]) {
+    const page = visit(site, config);
+    await flush();
+    assert.equal(page.calls.length, 0);
+    assert.equal(page.host, undefined);
+  }
+  for (const config of [{ framed: true, referrer: "https://other.example/" }, { referrer: base + "/play" }]) {
+    const page = visit(site, config);
+    assert.equal(page.calls.length, 1);
+    assert.ok(page.host);
+  }
 });

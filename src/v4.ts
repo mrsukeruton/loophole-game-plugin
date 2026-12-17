@@ -53,6 +53,9 @@ function start() {
     const id = source.searchParams.get("game");
     const game = tag.dataset.lhProject || id;
     if (source.origin !== "https://loophole.network" || !game || (id && id !== game)) return;
+    // Loophole's own player already shows a badge around this page.
+    const ancestors = (location as Location & { ancestorOrigins?: DOMStringList }).ancestorOrigins;
+    if (window.top !== window && (ancestors?.[0] === source.origin || document.referrer.startsWith(source.origin + "/"))) return;
     if (game === "kanso") {
       // The original pilot predates installation markers.
       if (window.top !== window || location.pathname !== "/" ||
