@@ -23,7 +23,7 @@ function visit(url: string, config: {
   values?: Map<string, string>; status?: number; ok?: boolean; denied?: boolean;
   marker?: string; project?: string; src?: string; opaque?: boolean; prerender?: boolean;
   framed?: boolean; referrer?: string; ancestors?: string[]; grant?: string; recognitionStatus?: number; recognitionWait?: Promise<void>;
-  opener?: boolean; events?: { event: string }[];
+  opener?: boolean; events?: { event: string }[]; canvas?: "varied" | "flat" | "tainted";
   play?: (body: Record<string, string>) => { status?: number; sharing?: boolean; wait?: Promise<void> };
 } = {}) {
   const location = Object.assign(new URL(url), config.ancestors ? { ancestorOrigins: config.ancestors } : {});
@@ -61,7 +61,19 @@ function visit(url: string, config: {
     setInterval(fn: () => void, ms: number) { tick = fn; interval = ms; return 1; }
   };
   const told: string[] = [];
-  const frameWindow = { postMessage(data: {state: string}, origin: string) { assert.equal(origin, base); told.push(data.state); } };
+  const answers: { state: string; image?: Blob | null }[] = [];
+  const frameWindow = { postMessage(data: {state: string}, origin: string) { assert.equal(origin, base); told.push(data.state); answers.push(data); } };
+  // A game canvas: drawn and readable, cleared to one colour, or drawn from other sites' images.
+  const pixels = new Uint8ClampedArray(640).map((_, i) => i % 4 === 3 ? 255 : config.canvas === "flat" ? 20 : (i * 37) % 256);
+  const canvas = () => ({
+    width: 0, height: 0,
+    getContext: () => ({ drawImage() {}, getImageData() {
+      if (config.canvas === "tainted") throw Error("tainted");
+      return { data: pixels };
+    } }),
+    toBlob(done: (blob: Blob) => void) { done(new Blob(["image"], { type: "image/webp" })); }
+  });
+  const gameCanvas = { width: 1280, height: 720, getBoundingClientRect: () => ({ width: 1280, height: 720 }) };
   const element = (name = "") => ({
     name, style: { display: "", color: "", opacity: "" }, title: "", addEventListener, setAttribute() {},
     src: "", allow: "", textContent: "", onclick: undefined as undefined | ((event: object) => void),
@@ -79,7 +91,9 @@ function visit(url: string, config: {
       dataset: { lhProject: config.project ?? game, lhToken: config.marker ?? (config.project === "kanso" ? undefined : marker) }
     },
     // The badge is the first button. The menu creates its own.
+    querySelectorAll: (selector: string) => selector === "canvas" && config.canvas ? [gameCanvas] : [],
     createElement(name: string) {
+      if (name === "canvas") return canvas();
       if (name === "button" && !created.some(node => node.name === name)) {
         created.push(Object.assign(element(name), { onclick: undefined }));
         return button;
@@ -119,7 +133,7 @@ function visit(url: string, config: {
     calls, values, listeners, replies, popup, document, location, host, button, window,
     interval: () => interval, tick: () => tick(), nonceCount: () => nonceCount,
     click() { listeners.click({ stopPropagation() {} }); return connect!; },
-    created, told,
+    created, told, answers,
     dots: () => created.filter(node => node.name === "iframe" && !node.removed && node.src.includes("/presence/menu/dot")),
     open: () => created.filter(node => node.name === "iframe" && !node.removed && !node.src.includes("/presence/menu/dot") && !created.some(box => box.removed && box.children.includes(node as never))),
     disconnect() {
@@ -295,7 +309,7 @@ test("v4 recognizes a browser opt-in once after verification, then counts privat
   assert.equal(play.body.action, "pulse");
   assert.equal(page.values.get("session:loophole.v2:" + game + ":/Play"), token);
   assert.match(page.button.title, /^Private\./);
-  assert.equal(page.button.children[2].style.color, "#c8c1d6");
+  assert.equal(page.button.children[1].style.color, "#c8c1d6");
   page.document.visibilityState = "hidden";
   page.listeners.visibilitychange();
   await flush();
@@ -305,9 +319,9 @@ test("v4 recognizes a browser opt-in once after verification, then counts privat
   page.tick();
   await flush();
   assert.match(page.button.title, /^Live\./);
-  assert.equal(page.button.children[2].style.color, "#5fff8f");
+  assert.equal(page.button.children[1].style.color, "#5fff8f");
   assert.equal(page.calls.filter(c => c.options.credentials === "include").length, 1);
-  assert.ok(Buffer.byteLength(program) < 13_250);
+  assert.ok(Buffer.byteLength(program) < 13_750);
 });
 
 test("v4 skips recognition inside frames and keeps manual Connect when browser recognition is unavailable", async () => {
@@ -642,4 +656,25 @@ test("v4 stays out of the way inside Loophole's own player, but not in other fra
     assert.equal(page.calls.length, 1);
     assert.ok(page.host);
   }
+});
+
+test("v4 copies the game's canvas for the menu's screenshot, only when its own menu asks", async () => {
+  const token = randomToken(32);
+  const answer = async (canvas?: "varied" | "flat" | "tainted") => {
+    const page = visit(site + "/Play", { values: new Map([["session:loophole.v2:" + game + ":/Play", token]]), canvas });
+    await flush();
+    page.listeners.click({ stopPropagation() {} });
+    page.menu({ state: "ready" });
+    page.answers.length = 0;
+    page.menu({ state: "snap" }, {});
+    page.menu({ state: "snap" }, undefined, "https://other.example");
+    await flush();
+    assert.equal(page.answers.length, 0);
+    page.menu({ state: "snap" });
+    await flush();
+    assert.deepEqual(page.answers.map(reply => reply.state), ["snap"]);
+    return page.answers[0].image;
+  };
+  assert.ok((await answer("varied")) instanceof Blob);
+  for (const canvas of [undefined, "flat", "tainted"] as const) assert.equal(await answer(canvas), null);
 });

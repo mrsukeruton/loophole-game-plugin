@@ -73,12 +73,12 @@ function badge(base: string, activate: () => void) {
   host.style.cssText = "all:initial;display:block;position:fixed;right:max(8px,env(safe-area-inset-right));bottom:max(6px,env(safe-area-inset-bottom));z-index:2147483000";
   const button = document.createElement("button");
   button.type = "button";
-  const size = window.matchMedia?.("(pointer: coarse)").matches ? 40 : 32;
-  button.style.cssText = `position:relative;display:flex;align-items:center;justify-content:center;gap:6px;height:${size}px;padding:0;box-sizing:border-box;cursor:pointer;border-radius:9px;border:1px solid #9380be8c;background:linear-gradient(120deg,#1e1537f7,#09061bf5);box-shadow:0 2px 9px #08051a40;font:600 11px/1.1 system-ui,sans-serif;white-space:nowrap;letter-spacing:.15px;touch-action:manipulation;color:#f1e7ff`;
+  const size = window.matchMedia?.("(pointer: coarse)").matches ? 40 : 36;
+  // The same pill as Loophole's own player: the pixel O and a live dot, with the status on hover.
+  button.style.cssText = `position:relative;display:flex;align-items:center;justify-content:center;gap:7px;height:${size}px;padding:0 9px;box-sizing:border-box;cursor:pointer;border-radius:10px;border:1px solid #9380be8c;background:linear-gradient(120deg,#1e1537f7,#09061bf5);box-shadow:0 2px 12px #08051a66;font:600 12px/1 system-ui,sans-serif;white-space:nowrap;letter-spacing:.15px;touch-action:manipulation;color:#f1e7ff`;
   if (!window.matchMedia?.("(prefers-reduced-motion: reduce)").matches) {
     button.style.transition = "border-color .15s,box-shadow .15s";
   }
-  // Keep the mark legible if the host's image policy blocks the wordmark.
   const svg = (name: string) => document.createElementNS("http://www.w3.org/2000/svg", name);
   const logo = svg("svg");
   logo.setAttribute("viewBox", "0 0 60 60");
@@ -102,46 +102,22 @@ function badge(base: string, activate: () => void) {
   mark.setAttribute("d", [[51,0],[15,5],[25,5],[35,5],[5,15],[5,25],[5,35],[45,15],[45,25],[45,35],[15,45],[25,45],[35,45],[0,51]]
     .map(([x,y]) => `M${x} ${y}h9v9h-9Z`).join(""));
   logo.append(gradient, mark);
-  const crop = document.createElement("span");
-  crop.style.cssText = "display:none;position:relative;overflow:hidden;height:20px;pointer-events:none";
-  const image = document.createElement("img");
-  image.alt = "";
-  image.draggable = false;
-  image.crossOrigin = "anonymous";
-  image.referrerPolicy = "no-referrer";
-  image.style.cssText = "position:absolute;display:block;max-width:none;height:auto";
-  crop.append(image);
+  logo.style.flex = "none";
   const text = document.createElement("span");
   const led = document.createElement("span");
-  led.style.cssText = "width:6px;height:6px;border-radius:50%;background:currentColor;box-shadow:0 0 6px currentColor";
-  button.append(logo, crop, led, text);
-  let hovered = false, keyboard = false, loaded = false;
+  led.style.cssText = "flex:none;width:7px;height:7px;border-radius:50%;background:currentColor;box-shadow:0 0 6px currentColor";
+  button.append(logo, led, text);
+  let hovered = false, keyboard = false;
   let label = "Loophole", color = "";
   function render() {
     const open = hovered || keyboard;
-    button.style.width = open ? "auto" : size + "px";
-    button.style.padding = open ? "0 9px" : "0";
     button.style.borderColor = open ? "#4de8ff" : "#9380be8c";
-    button.style.boxShadow = open ? "0 0 12px #4de8ff32" : "0 2px 9px #08051a40";
-    logo.style.display = loaded ? "none" : "block";
-    crop.style.display = loaded ? "block" : "none";
-    // The 2000 × 600 original has generous transparent margins. Reveal just
-    // the dotted O at rest and the entire original wordmark on hover or focus.
-    crop.style.width = open ? "90px" : "20px";
-    image.style.width = open ? "106px" : "167px";
-    image.style.left = open ? "-8.5px" : "-27.25px";
-    image.style.top = open ? "-7px" : "-17.25px";
+    button.style.boxShadow = open ? "0 0 12px #4de8ff32" : "0 2px 12px #08051a66";
     led.style.display = color ? "block" : "none";
-    led.style.position = open ? "static" : "absolute";
-    led.style.right = led.style.bottom = "1px";
     led.style.color = color;
-    text.textContent = label === "Loophole" && loaded ? "" : label;
-    text.style.display = open && text.textContent ? "block" : "none";
+    text.textContent = label;
+    text.style.display = open ? "block" : "none";
   }
-  image.onload = () => { loaded = true; render(); };
-  // Anonymous CORS excludes cookies on game sites. Do not initiate an
-  // authenticated image request in an internal same-origin preview.
-  if (base !== location.origin) image.src = base + "/loophole_logo.png";
   for (const type of ["pointerdown", "touchstart", "mousedown", "keydown", "keyup"]) {
     button.addEventListener(type, event => event.stopPropagation());
   }
@@ -165,6 +141,50 @@ function badge(base: string, activate: () => void) {
     render();
   }
   return { draw, host, root };
+}
+
+// The game's own canvas, copied here when the visitor asks for a screenshot, so no browser
+// prompt is needed. A cleared WebGL buffer reads as one flat colour, so a few frames are tried.
+async function snapshot(): Promise<Blob | null> {
+  const shown = (canvas: HTMLCanvasElement) => {
+    const box = canvas.getBoundingClientRect();
+    return box.width * box.height;
+  };
+  const target = Array.from(document.querySelectorAll("canvas"))
+    .filter(canvas => canvas.width >= 320 && canvas.height >= 180 && shown(canvas) > 0)
+    .sort((a, b) => shown(b) - shown(a))[0];
+  if (!target) return null;
+  const scale = Math.min(1, 2560 / target.width);
+  for (let attempt = 0; attempt < 6; attempt++) {
+    const copy = await new Promise<HTMLCanvasElement | null>(done => requestAnimationFrame(() => {
+      try {
+        const out = document.createElement("canvas");
+        out.width = Math.round(target.width * scale);
+        out.height = Math.round(target.height * scale);
+        out.getContext("2d")!.drawImage(target, 0, 0, out.width, out.height);
+        done(out);
+      } catch { done(null); }
+    }));
+    if (!copy) return null;
+    try {
+      const probe = document.createElement("canvas");
+      probe.width = 16;
+      probe.height = 10;
+      const context = probe.getContext("2d")!;
+      context.drawImage(copy, 0, 0, 16, 10);
+      const pixels = context.getImageData(0, 0, 16, 10).data;
+      let varied = false;
+      for (let i = 4; i < pixels.length && !varied; i += 4) {
+        varied = pixels[i + 3] > 8 && (pixels[i] !== pixels[0] || pixels[i + 1] !== pixels[1] || pixels[i + 2] !== pixels[2]);
+      }
+      if (!varied) continue;
+    } catch {
+      // A canvas that drew images from other sites can't be read. The menu falls back to the browser prompt.
+      return null;
+    }
+    return new Promise(done => copy.toBlob(blob => done(blob), "image/webp", 0.92));
+  }
+  return null;
 }
 
 // The menu is a Loophole page in a frame. This page can't read the visitor's name,
@@ -255,6 +275,10 @@ function menu(base: string, root: ShadowRoot, host: HTMLElement, query: Record<s
       if (state === "ready") ready = true;
       else if (state === "close") close();
       else if (state === "window") separate();
+      else if (state === "snap") {
+        const reply = event.source as Window;
+        void snapshot().catch(() => null).then(image => reply.postMessage({ type: "loophole:menu", state: "snap", image }, base));
+      }
     }
     return true;
   }
