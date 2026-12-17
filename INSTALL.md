@@ -8,7 +8,7 @@ Loophole adds a small badge to an interactive site or browser game. Visitors who
 
 ## For the creator
 
-1. [Add an experience](https://loophole.network/creator/new). Enter the title, choose **Game** or **Interactive site**, then choose **Get your snippet**. Already have a snippet? Find it in [Manage experiences](https://loophole.network/creator). If players already opened your page on Loophole and it shows as **Unclaimed**, choose **Claim this experience** on its Loophole page instead, so its players and history stay with it.
+1. [Add an experience](https://loophole.network/creator/new). Enter the title, choose **Game** or **Interactive site**, then choose **Get your snippet**. Already have a snippet? Find it in [Manage experiences](https://loophole.network/creator). If players already opened your page on Loophole, choose **Claim this experience** on its Loophole page instead, so its players and history stay with it.
 2. Choose **Copy for agent** and paste the instruction into your coding agent. It includes your one line of HTML. Your agent needs no password or account access.
 3. Publish the page and visit its final public address first. Loophole links to the first page it verifies. Once the experience shows **Installed** in Manage experiences, **Share your experience** copies that link.
 

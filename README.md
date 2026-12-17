@@ -35,13 +35,13 @@ Each experience needs its own snippet and a distinct public hostname or path. Qu
 
 ## Claim a page players already found
 
-Players can paste any link into Loophole. If your page shows on Loophole as **Unclaimed**, choose **Claim this experience** on its Loophole page, sign in, and choose **Get the snippet to claim it**. Install that snippet on the same page address. Query strings and fragments don’t count. Once it verifies, the experience is yours: its link, players and play history stay with it, and it opens on your own site from then on.
+Players can paste any link into Loophole. If players already opened your page there, its Loophole page has no **Verified** badge yet. Choose **Claim this experience** on that page, sign in, and choose **Get the snippet to claim it**. Install that snippet on the same page address. Query strings and fragments don’t count. Once it verifies, the experience is yours and shows the **Verified** badge. Its link, players and play history stay with it, and it opens on your own site from then on.
 
 ## Check the installation
 
 - **Waiting for install?** Make sure the page opens without signing in. Check for the script in **View page source**. Loophole reads the initial HTML, so a script added later by JavaScript won’t verify. Try **Check installation manually** in Manage experiences.
 - **Missing badge?** Use a public HTTPS page that allows external scripts. Vercel and GitHub Pages work without a custom domain. Localhost and isolated sandbox previews won’t work. If you use a content security policy, allow `https://loophole.network` for scripts, connections, frames and the logo image. If frames are blocked, the badge menu opens in its own window and the notification dot doesn’t appear.
-- **Badge missing inside Loophole?** Loophole’s own player already shows a badge, so the plugin doesn’t add a second one there. Claimed experiences open on your site, where the badge appears as usual.
+- **Badge missing inside Loophole?** Loophole’s own player already shows a badge, so the plugin doesn’t add a second one there. Verified experiences open on your site, where the badge appears as usual.
 - **Wrong public link?** Loophole links to the first verified page. Publish the same snippet on the intended page. Under **Experience settings**, choose **Change public link**.
 
 ## What runs on the page
