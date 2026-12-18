@@ -17,6 +17,7 @@ Loophole adds a small badge to an interactive site or browser game. Visitors who
 - Use the complete snippet supplied by the creator for this experience. If it’s missing, ask them to copy it from Manage experiences. Never invent an ID or reuse another experience’s snippet.
 - Put the line once in the interactive page’s initial HTML, preferably just before the closing head tag. When the creator is claiming a page that’s already on Loophole, use that exact page address. Keep its address and attributes intact, including the `game` parameter for interactive sites. Use a static or server-rendered page so the snippet appears in View Page Source. Keep it off unrelated pages.
 - If the same snippet is already there, leave it alone. Check with the creator before replacing a different Loophole snippet. Preserve the page’s behavior and styling.
+- If the creator asks to verify without the badge, don’t add the script. Publish the `loophole:verify` tag or the `/.well-known/loophole.txt` file exactly as Manage experiences shows it. See [Verify without the badge](README.md#verify-without-the-badge).
 - Run the usual build and check the HTML for exactly one matching snippet. Report the changed file and verification result. Publish only if the creator asks. Avoid opening public preview deployments before the intended public URL.
 
 ## What visitors see and share
@@ -25,7 +26,7 @@ The badge checks the published page with Loophole using the site origin, page pa
 
 Visitors can tap the badge to connect. Once connected, it opens a small Loophole menu with online friends, screenshots and **Disconnect**. Your page can’t read that menu. Visitors who opt into auto-connect can start a session on verified pages without a prompt when their browser permits it. A connection is specific to the experience. The site does not receive the visitor’s Loophole account cookie.
 
-While connected, the plugin checks in with an experience-specific authorization, tab identifier and activity state. Each experience keeps counting in the background until the last tab for that experience closes or leaves the page. Duplicate tabs count once. A session expires after 30 minutes without updates.
+While connected, the plugin checks in with an experience-specific authorization, tab identifier and activity state. The clock stops when the last tab for that experience closes or leaves the page, or after 5 minutes without activity in the tab. It starts again on the next input. The plugin notes only when the last activity happened, never what it was. Duplicate tabs count once.
 
 Visitors can hide their activity for one experience or all of them. Time still accrues privately until they disconnect. Sharing again includes that time. See [sharing settings](https://loophole.network/account#sharing) and [privacy](https://loophole.network/privacy).
 

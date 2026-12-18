@@ -262,6 +262,38 @@ function menu(base: string, root: ShadowRoot, host: HTMLElement, query: Record<s
   return { toggle: () => panel ? close() : open(), close, receive, dot };
 }
 
+// Tells when a visitor has been away for five minutes, and when they're back. Only the time of the last
+// input matters here. Which keys, clicks or movements it was is never read, kept or sent.
+function watch(gone: () => void, back: () => void) {
+  const stop = new AbortController();
+  let last = Date.now();
+  let here = true;
+  let pads: string | undefined;
+  const seen = () => {
+    last = Date.now();
+    if (here) return;
+    here = true;
+    back();
+  };
+  for (const type of ["pointerdown", "pointermove", "keydown", "wheel", "touchstart", "pageshow"]) {
+    window.addEventListener(type, event => { if (event.isTrusted) seen(); }, { capture: true, passive: true, signal: stop.signal });
+  }
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") seen(); }, { signal: stop.signal });
+  // Controllers send no events, and a press inside another site's frame only shows up as user activation.
+  const timer = window.setInterval(() => {
+    try {
+      const now = Array.from(navigator.getGamepads?.() ?? [], pad => pad?.timestamp).join();
+      const moved = pads !== undefined && now !== pads;
+      pads = now;
+      if (moved || navigator.userActivation?.isActive) return seen();
+    } catch { /* The page can turn controllers off. */ }
+    if (!here || Date.now() - last < 300_000) return;
+    here = false;
+    gone();
+  }, 4_000);
+  return () => { stop.abort(); clearInterval(timer); };
+}
+
 function boot(base: string, game: string, marker?: string) {
   const origin = location.origin;
   const path = page();
@@ -281,6 +313,8 @@ function boot(base: string, game: string, marker?: string) {
   let token = "";
   let active = false;
   let paused = false;
+  let away = false;
+  let unwatch: (() => void) | undefined;
   let onPage = true;
   let checked = false;
   let timer = 0;
@@ -360,7 +394,9 @@ function boot(base: string, game: string, marker?: string) {
     } catch { /* The server can still revoke an unavailable grant. */ }
     ++version;
     token = "";
-    active = paused = false;
+    active = paused = away = false;
+    unwatch?.();
+    unwatch = undefined;
     clearInterval(timer);
     timer = 0;
     panel.close();
@@ -435,6 +471,7 @@ function boot(base: string, game: string, marker?: string) {
       clearInterval(timer);
     }
     if (!token) return void recognize();
+    if (away) return;
     // "pause" is the original background heartbeat. Both signals keep the game clock running.
     const visible = document.visibilityState === "visible";
     const changed = visible ? !active : !paused;
@@ -449,6 +486,17 @@ function boot(base: string, game: string, marker?: string) {
     token = value;
     legacy = old;
     tab = randomId();
+    away = false;
+    unwatch?.();
+    unwatch = watch(() => {
+      away = true;
+      if (active || paused) void send("stop");
+      active = paused = false;
+      show("Away", "#c8c1d6");
+    }, () => {
+      away = false;
+      refresh();
+    });
     panel.dot(true);
     show("Linked", "#4de8ff");
   }

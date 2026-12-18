@@ -37,6 +37,25 @@ Each experience needs its own snippet and a distinct public hostname or path. Qu
 
 Players can paste any link into Loophole. If players already opened your page there, its Loophole page has no **Verified** badge yet. Choose **Claim this experience** on that page, sign in, and choose **Get the snippet to claim it**. Install that snippet on the same page address. Query strings and fragments don’t count. Once it verifies, the experience is yours and shows the **Verified** badge. Its link, players and play history stay with it, and it opens on your own site from then on.
 
+## Verify without the badge
+
+You can show a page is yours without running the plugin. Your listing still gets the **Verified** badge and your name, and people keep opening the page inside Loophole’s player.
+
+1. [Add an experience](https://loophole.network/creator/new), or choose **Claim this experience** on a page players already found.
+2. In [Manage experiences](https://loophole.network/creator), open **Don’t want the badge? Verify with a tag or a file**. Publish one of these with your own code:
+   - A tag inside the page’s `<head>`:
+
+     ```html
+     <meta name="loophole:verify" content="YOUR_CODE">
+     ```
+
+   - A plain text file at `/.well-known/loophole.txt` on the same site, with the code on its own line. Use one line per experience.
+3. Enter the page’s address and choose **Verify**. You can take the tag or file down afterwards.
+
+Loophole reads the published HTML, so a tag added later by JavaScript doesn’t count. The file has to be served as `text/plain` from the same site as the page, without redirecting to another one. On hosts that keep many people’s pages under one name, use the tag.
+
+If your page refuses to be shown in frames, its listing opens it on your own site. You can add the plugin at any time, using the snippet in Manage experiences.
+
 ## Check the installation
 
 - **Waiting for install?** Make sure the page opens without signing in. Check for the script in **View page source**. Loophole reads the initial HTML, so a script added later by JavaScript won’t verify. Try **Check installation manually** in Manage experiences.
@@ -54,13 +73,13 @@ At rest the badge is the Loophole O with a live dot. Hovering it shows the visit
 
 When the visitor takes a screenshot, the menu asks the browser to capture this tab, so the picture shows your page exactly as the visitor sees it. The plugin doesn’t read or change your page for it. The browser shows its own prompt. To let the menu check which tab was captured, the plugin sets the page’s [capture handle](https://developer.mozilla.org/docs/Web/API/MediaDevices/setCaptureHandleConfig) to the experience ID, visible to Loophole only. Before the capture, the menu asks the page to hide the badge and menu, and waits until they’re gone. Afterwards the plugin flashes the page white for a moment, like a camera. Loophole receives a screenshot only when the visitor chooses **Share**. Screenshots work in Chrome and Edge on a computer.
 
-WebGL games that clear the drawing buffer between frames can still be copied: the plugin tries a few frames until it finds a drawn one.
-
 When the visitor has something new, such as a friend request, a small yellow dot appears on the badge. Loophole draws it in its own 14px frame, which stays hidden until it loads, so your page can’t tell whether it’s showing.
 
 Once connected, the plugin sends an experience-specific grant, experience ID, path, random tab ID, sequence number and activity state. These requests omit cookies, referrers, query strings and fragments. Connections use local storage at the site root or session storage on a subpath.
 
-Visitors can turn sharing off globally or per experience. Time continues to accrue privately until they disconnect. Sharing again includes that time. Each open experience keeps counting in the background. Duplicate tabs share one clock. Leaving the last tab sends a stop event. Loophole expires a session after 30 minutes without a check-in.
+Visitors can turn sharing off globally or per experience. Time continues to accrue privately until they disconnect. Sharing again includes that time. Duplicate tabs share one clock. Leaving the last tab sends a stop event. Loophole also ends a session after 5 minutes without a check-in.
+
+The clock stops after 5 minutes without activity in the tab, in the background too, and starts again on the next input. While connected, the plugin listens for pointer, key, wheel, touch and controller activity and keeps only the time of the last one. It never reads, keeps or sends which key was pressed or where.
 
 When the page is shown inside Loophole’s own player, the plugin adds no badge and sends nothing. It recognizes the player from the frame’s parent origin or the referrer.
 
@@ -68,7 +87,7 @@ The original Kansō integration uses the same script. Its two fixed home pages s
 
 ## Keep your site out of Loophole
 
-Loophole’s player only opens pages that haven’t joined Loophole. It shows them as they are, with the site’s address and a link to open the original. It never changes, copies or hosts them. It never opens a page that sends `Content-Security-Policy: frame-ancestors` or `X-Frame-Options` to keep other sites from showing it.
+Loophole’s player only opens pages that don’t have the plugin. It shows them as they are, with the site’s address and a link to open the original. It never changes, copies or hosts them. It never opens a page that sends `Content-Security-Policy: frame-ancestors` or `X-Frame-Options` to keep other sites from showing it.
 
 To remove your site from Loophole, add this tag inside a page’s `<head>`, publish it, then enter that page at [loophole.network/opt-out](https://loophole.network/opt-out). It takes effect immediately for every page on that site.
 

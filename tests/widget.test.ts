@@ -29,7 +29,10 @@ function visit(url: string, config: {
   const location = Object.assign(new URL(url), config.ancestors ? { ancestorOrigins: config.ancestors } : {});
   const calls: { url: string; options: RequestInit; body: Record<string, string> }[] = [];
   const listeners: Record<string, (event?: any) => void> = {};
-  const addEventListener = (name: string, fn: (event: any) => void) => { listeners[name] = fn; };
+  const addEventListener = (name: string, fn: (event: any) => void) => {
+    const before = name in listeners && /^(visibilitychange|pageshow)$/.test(name) ? listeners[name] : undefined;
+    listeners[name] = (event = {}) => { before?.(event); fn(event); };
+  };
   const values = config.values ?? new Map<string, string>();
   const storage = (scope: string) => ({
     getItem(key: string) {
@@ -49,7 +52,10 @@ function visit(url: string, config: {
   } };
   let connect: URL | undefined;
   let tick = () => {};
+  let poll = () => {};
   let interval = 0;
+  let later = 0;
+  const input = { isActive: false, pad: 0 };
   let nonceCount = 0;
   const window = {
     get top(): unknown { return config.framed ? {} : this; },
@@ -58,7 +64,12 @@ function visit(url: string, config: {
     dataLayer: config.events ?? [],
     open(url: URL) { connect = url; return popup; },
     navigation: {addEventListener}, addEventListener, setTimeout,
-    setInterval(fn: () => void, ms: number) { tick = fn; interval = ms; return 1; }
+    setInterval(fn: () => void, ms: number) {
+      // The four-second check for activity runs beside the heartbeat.
+      if (ms === 4_000) poll = fn;
+      else { tick = fn; interval = ms; }
+      return 1;
+    }
   };
   const told: string[] = [];
   const frameWindow = { postMessage(data: {state: string}, origin: string) { assert.equal(origin, base); told.push(data.state); } };
@@ -93,6 +104,8 @@ function visit(url: string, config: {
     visibilityState: "visible", prerendering: config.prerender, referrer: config.referrer ?? ""
   };
   runInNewContext(program, {
+    Date: { now: () => Date.now() + later },
+    navigator: { userActivation: input, getGamepads: () => [input.pad ? { timestamp: input.pad } : null] },
     window, document, location, localStorage: storage("local:"), sessionStorage: storage("session:"),
     history: { replaceState(_state: unknown, _title: string, url: string) { location.href = new URL(url, location).href; } },
     URL, URLSearchParams, confirm: () => true, requestAnimationFrame: (run: () => void) => { run(); }, setTimeout, clearTimeout, clearInterval() {}, AbortController,
@@ -117,7 +130,8 @@ function visit(url: string, config: {
   });
   return {
     calls, values, listeners, replies, popup, document, location, host, button, window,
-    interval: () => interval, tick: () => tick(), nonceCount: () => nonceCount,
+    interval: () => interval, tick: () => tick(), poll: () => poll(), input,
+    wait(minutes: number) { later += minutes * 60_000; }, nonceCount: () => nonceCount,
     click() { listeners.click({ stopPropagation() {} }); return connect!; },
     created, told,
     dots: () => created.filter(node => node.name === "iframe" && !node.removed && node.src.includes("/presence/menu/dot")),
@@ -307,7 +321,66 @@ test("v4 recognizes a browser opt-in once after verification, then counts privat
   assert.match(page.button.title, /^Live\./);
   assert.equal(page.button.children[1].style.color, "#5fff8f");
   assert.equal(page.calls.filter(c => c.options.credentials === "include").length, 1);
-  assert.ok(Buffer.byteLength(program) < 13_750);
+  assert.ok(Buffer.byteLength(program) < 14_750);
+});
+
+test("v4 stops the clock after five minutes without activity and starts it again on the next input", async () => {
+  const page = visit(site + "/Play/", { grant: token, play: () => ({ sharing: true }) });
+  await flush();
+  const actions = () => page.calls.filter(call => call.url.endsWith("/play")).map(call => call.body.action);
+  assert.deepEqual(actions(), ["pulse"]);
+  page.poll();
+  page.wait(4.9);
+  page.poll();
+  page.tick();
+  await flush();
+  assert.deepEqual(actions(), ["pulse", "pulse"]);
+
+  // Input keeps it going, and so does a press inside a frame or on a controller. A page can't fake any of them.
+  for (const active of [() => page.listeners.pointermove({ isTrusted: true }), () => { page.input.isActive = true; page.poll(); page.input.isActive = false; },
+    () => { page.input.pad++; page.poll(); }]) {
+    active();
+    page.wait(4.9);
+    page.poll();
+    assert.match(page.button.title, /^Live\./);
+  }
+  page.listeners.keydown({ isTrusted: false });
+  page.wait(0.2);
+  page.poll();
+  await flush();
+  assert.deepEqual(actions(), ["pulse", "pulse", "stop"]);
+  assert.match(page.button.title, /^Away\./);
+  // Away tabs send nothing, until someone is back.
+  page.tick();
+  page.wait(60);
+  page.poll();
+  page.tick();
+  await flush();
+  assert.equal(actions().length, 3);
+  page.listeners.keydown({ isTrusted: true, key: "w" });
+  await flush();
+  assert.deepEqual(actions().slice(3), ["pulse"]);
+  assert.match(page.button.title, /^Live\./);
+  assert.ok(page.calls.every(call => !JSON.stringify(call.body).includes("key")));
+
+  // A tab left in the background stops too. Coming back to it counts as activity.
+  page.document.visibilityState = "hidden";
+  page.listeners.visibilitychange();
+  page.wait(5.1);
+  page.poll();
+  await flush();
+  assert.deepEqual(actions().slice(4), ["pause", "stop"]);
+  page.document.visibilityState = "visible";
+  page.listeners.visibilitychange();
+  await flush();
+  assert.deepEqual(actions().slice(6), ["pulse"]);
+  const seqs = page.calls.filter(call => call.url.endsWith("/play")).map(call => Number(call.body.seq));
+  assert.deepEqual(seqs, [...seqs].sort((a, b) => a - b));
+  page.disconnect();
+  await flush();
+  page.wait(10);
+  page.poll();
+  assert.deepEqual(actions().slice(7), ["disconnect"]);
 });
 
 test("v4 skips recognition inside frames and keeps manual Connect when browser recognition is unavailable", async () => {
