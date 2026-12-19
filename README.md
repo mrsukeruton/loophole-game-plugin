@@ -14,7 +14,7 @@ If you already have a snippet, **Copy for agent** in [Manage experiences](https:
 
 ## Install by hand
 
-1. [Add an experience](https://loophole.network/creator/new). Enter a title. Choose **Interactive site** for a map, drawing tool or other interactive page, or **Game** for a browser game. Choose **Get your snippet**.
+1. [Add an experience](https://loophole.network/creator/new). Enter a title. Choose **Interactive site** for a map, drawing tool or other interactive page, or **Game** for a browser game. Keep **With the Loophole badge** selected and choose **Get your snippet**.
 2. Choose **Copy snippet**. Paste the whole line once before `</head>` in the HTML of the page you want to share.
 3. Publish and visit the final public HTTPS address first. Once your experience shows **Installed** in [Manage experiences](https://loophole.network/creator), choose **Share your experience** to copy its link.
 
@@ -35,14 +35,14 @@ Each experience needs its own snippet and a distinct public hostname or path. Qu
 
 ## Claim a page players already found
 
-Players can paste any link into Loophole. If players already opened your page there, its Loophole page has no **Verified** badge yet. Choose **Claim this experience** on that page, sign in, and choose **Get the snippet to claim it**. Install that snippet on the same page address. Query strings and fragments don’t count. Once it verifies, the experience is yours and shows the **Verified** badge. Its link, players and play history stay with it, and it opens on your own site from then on.
+Players can paste any link into Loophole. If players already opened your page there, its Loophole page has no **Verified** badge yet. Choose **Claim this experience** on that page, sign in, and choose **Get your snippet**. Install that snippet on the same page address. Query strings and fragments don’t count. Once it verifies, the experience is yours and shows the **Verified** badge. Its link, players and play history stay with it, and it opens on your own site from then on.
 
 ## Verify without the badge
 
 You can show a page is yours without running the plugin. Your listing still gets the **Verified** badge and your name, and people keep opening the page inside Loophole’s player.
 
-1. [Add an experience](https://loophole.network/creator/new), or choose **Claim this experience** on a page players already found.
-2. In [Manage experiences](https://loophole.network/creator), open **Don’t want the badge? Verify with a tag or a file**. Publish one of these with your own code:
+1. [Add an experience](https://loophole.network/creator/new), or choose **Claim this experience** on a page players already found. Pick **Without the badge** and choose **Get your code**.
+2. Publish one of these with your own code:
    - A tag inside the page’s `<head>`:
 
      ```html
